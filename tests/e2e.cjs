@@ -33,7 +33,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✔ '
   await page.click('[data-a=pall][data-x="1"]'); const nAll = await page.locator('[data-a=pick]').count();
   ok(nBrand >= 20 && allRaw && nAll > nBrand * 2, 'picker on fresh data lists ' + nBrand + ' Raw wrestlers, ' + nAll + ' with "Wszyscy"');
   await page.fill('#pq', 'Gunther'); await page.click('[data-a=pick] >> text="Gunther"'); await page.waitForTimeout(150);
-  ok((await page.innerText('.sname >> nth=0')).includes('Gunther') && !(await page.$('#pq')), 'single pick closes the picker and fills the side');
+  ok((await page.innerText('.sname >> nth=0')).toLowerCase().includes('gunther') && !(await page.$('#pq')), 'single pick closes the picker and fills the side');
   await page.click('.shead [data-a=closeSheet]'); await page.waitForTimeout(150);
   // add match CM Punk vs Gunther for WHC
   const addMatch = async (a, b, titleName, winnerIdx) => {

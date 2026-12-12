@@ -78,3 +78,26 @@ Priorytet: **P1** – blokuje / myli, **P2** – spowalnia, **P3** – kosmetyka
 4. Cofanie (snackbar „Cofnij”) zamiast systemowych confirm(), spójny przycisk Wstecz.
 5. Globalne wyszukiwanie, Pomoc/FAQ, automatyczne kopie z przywracaniem jednym dotknięciem, odzyskiwanie po uszkodzeniu, obsługa braku miejsca.
 6. Nowy wygląd (arena, szkło, złote ramki, ikony nawigacji), ikona i splash, haptyka, paginacja długich list.
+
+## Re-audyt v1.1 (po v1.0)
+| Punkt z audytu | Stan |
+|---|---|
+| Brak powitania / trudny kreator (P1) | ✅ v1.0: powitanie + Szybki start; v1.0: przewodnik do powtórzenia |
+| Pulpit bez „co dalej” (P1) | ✅ karta NASTĘPNA GALA + WPISZ WYNIKI |
+| Brak „Zapisz i dodaj kolejną” (P1) | ✅ v1.1 |
+| „Wygraj?” niejasne (P2) | ✅ „Wygrał?” → korona 👑 i poświata po wyborze |
+| confirm() przy usuwaniu (P2) | ✅ snackbar „Cofnij” |
+| Toast nachodzi na przyciski (P3) | ✅ większy odstęp dolny ekranów, animacja zapisu na środku |
+| Pasy bez „wagi” (P2) | ✅ grafika pasa, kolory brandów |
+| „Ustaw mistrza / dawne panowanie” (P2) | ✅ „Ustaw mistrza (też z przeszłości)” |
+| Arkusze nie zamykają się spójnie, Wstecz Androida (P1) | ✅ v1.1: jeden mechanizm Wstecz (przewodnik → arkusz/lista → ekran → Pulpit → podwójne wyjście), testy |
+| Ranking W-L-D, brak podium (P2) | ✅ W-P-R, medale, chipy serii |
+| FAB zasłania rekordy (P2) | ✅ większy dolny margines list |
+| Profil: drobne etykiety (P2) | ✅ hero z bilansem, oś czasu walk, H2H z paskami |
+| Draft: „Dalej (0)” aktywny (P2) | ✅ nieaktywny przy 0 |
+| Kalendarz: długie listy (P2) | ✅ render < 100 ms przy 5 latach; profil – paginacja walk |
+| „ustaw jako bieżący” mały link (P3) | ✅ przycisk-pigułka 40 px |
+| Ustawienia – długi ekran (P2) | ⚠️ pogrupowane nagłówkami (Kopia, Kopie automatyczne, Pomoc, Brandy…); bez osobnych podstron |
+| Pole koloru brandu (P3) | ✅ mniejsze, zaokrąglone |
+| Kopie, odzyskiwanie, brak miejsca, wyszukiwarka, pomoc (P1/P2) | ✅ v1.0 |
+| Nazwy z gry (Count-out, DQ, No contest) | ℹ️ zostają (tak jak w grze), wyjaśnione w Pomocy |

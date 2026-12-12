@@ -1,9 +1,9 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
 const BELT = 'IMG_belt.webp';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 import * as DBS from './storage.js';
-import { saveJson, shareJson, pickFile, isNative, apk, haptic } from './platform.js';
+import { saveJson, shareJson, pickFile, isNative, apk, haptic, onBackButton, exitApp } from './platform.js';
 import * as UP from './core/update.js';
 import * as D from './core/draft.js';
 
@@ -54,6 +54,20 @@ let undoSnap = null;
 function snack(label, snap) { undoSnap = snap; const el = $('#toast'); el.innerHTML = '<span>' + esc(label) + '</span><button class="undo" data-a="undo">Cofnij</button>'; el.classList.add('on', 'snack'); clearTimeout(el._t); el._t = setTimeout(() => { el.classList.remove('on', 'snack'); undoSnap = null; }, 6000); haptic(); }
 function withUndo(label, fn) { const snap = JSON.stringify(U); fn(); changed(); snack(label, snap); }
 A.undo = () => { if (!undoSnap) return; U = C.migrate(JSON.parse(undoSnap)); undoSnap = null; changed(); $('#toast').classList.remove('on', 'snack'); toast('Cofnięto'); render(); };
+function celebrate(t, sub) { let el = document.getElementById('fx'); if (el) el.remove(); el = document.createElement('div'); el.id = 'fx'; el.setAttribute('aria-hidden', 'true'); el.innerHTML = '<div class="fxin"><div class="fxt">✓ ' + esc(t) + '</div>' + (sub ? '<div class="fxs">' + esc(sub) + '</div>' : '') + '</div>'; document.body.appendChild(el); setTimeout(() => el.remove(), 1300); }
+let lastBack = 0;
+function handleBack() {
+  if (document.getElementById('tour')) { endTour(); return 'tour'; }
+  if (sheet) { history.back(); return 'sheet'; }
+  const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const scr = h[0] === 'u' ? h[2] || 'home' : 'list';
+  if (scr === 'home' || scr === 'list') { if (Date.now() - lastBack < 2000) { exitApp(); return 'exit'; } lastBack = Date.now(); toast('Naciśnij ponownie, aby wyjść'); return 'armed'; }
+  if (['cal', 'roster', 'titles', 'riv', 'rank'].includes(scr)) { go(base() + '/home'); return 'home'; }
+  if (navDepth > 0) history.back(); else go(base() + '/home'); return 'back';
+}
+let navDepth = 0; window.addEventListener('hashchange', () => { navDepth++; });
+onBackButton(handleBack);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (sheet || document.getElementById('tour'))) handleBack(); });
 function toastSaved() { const el = $('#saved'); if (!el) return; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 900); }
 const chip = (b) => b ? '<span class="bchip" style="--c:' + b.color + '">' + esc(b.short || b.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">FA</span>';
 const outcomeBadge = (o) => '<span class="ob ob-' + o + '">' + (o === 'W' ? 'W' : o === 'L' ? 'P' : o === 'D' ? 'R' : 'NC') + '</span>';
@@ -139,7 +153,7 @@ SCR.cal = (p) => {
 
 SCR.show = (p) => {
   const s = U.shows.find((x) => x.id === p[0]); if (!s) return SCR.home();
-  const body = '<div class="showhead" style="--c:' + bcolor(s.brandIds) + '"><div class="h1">' + esc(s.name) + '</div><div>' + C.DAYS[s.dow] + ' · ' + C.weekLabel(s.week) + '</div><div class="chips">' + s.brandIds.map((b) => chip(brand(b))).join('') + '</div></div><div class="pad">' +
+  const done = s.matches.filter((m) => m.result && m.result.kind).length; const body = '<div class="showhead arenahead" style="--c:' + bcolor(s.brandIds) + '"><div class="lbl gold">' + (s.kind === 'ple' ? 'Premium Live Event' : 'Karta walk') + ' · ' + done + '/' + s.matches.length + ' z wynikiem</div><div class="h1">' + esc(s.name) + '</div><div>' + C.DAYS[s.dow] + ' · ' + C.weekLabel(s.week) + '</div><div class="chips">' + s.brandIds.map((b) => chip(brand(b))).join('') + '</div></div><div class="pad">' +
     (s.matches.length ? s.matches.map((m, i) => matchCard(s, m, i)).join('') : '<div class="empty">Karta jest pusta. Dodaj pierwszą walkę.</div>') +
     '<button class="btn big primary" data-a="addMatch" data-x="' + s.id + '">+ Dodaj walkę</button>' +
     '<label class="fl">Notatki z gali<textarea data-bind="show:' + s.id + ':notes" rows="3" placeholder="Np. promo, segmenty, ataki…">' + esc(s.notes) + '</textarea></label>' +
@@ -148,8 +162,8 @@ SCR.show = (p) => {
 };
 function matchCard(s, m, i) {
   const r = m.result || {};
-  return '<div class="card match"><div class="mhead"><span class="num">' + (i + 1) + '</span><span class="small">' + matchMeta(m) + '</span><button class="ib sm" data-a="editMatch" data-x="' + s.id + '|' + m.id + '" aria-label="Edytuj">✎</button></div>' +
-    '<div class="sides">' + m.sides.map((sd, j) => '<button class="side ' + (r.kind === 'win' ? (r.side === j ? 'win' : 'lose') : '') + '" data-a="quickWin" data-x="' + s.id + '|' + m.id + '|' + j + '">' + (sd.ids.length ? sd.ids.map(nm).map(esc).join(' & ') : '—') + (r.kind === 'win' && r.side === j ? '<em>ZWYCIĘZCA</em>' : '') + '</button>').join('<div class="vs">VS</div>') + '</div>' +
+  const tm = (m.titleIds || []).length; return '<div class="card match' + (tm ? ' tmatch' : '') + '">' + (tm ? '<img class="mbelt" src="' + BELT + '" alt="">' : '') + '<div class="mhead"><span class="num">' + (i + 1) + '</span><span class="small">' + matchMeta(m) + '</span><button class="ib sm" data-a="editMatch" data-x="' + s.id + '|' + m.id + '" aria-label="Edytuj">✎</button></div>' +
+    '<div class="sides">' + m.sides.map((sd, j) => '<button class="side ' + (r.kind === 'win' ? (r.side === j ? 'win' : 'lose') : '') + '" style="--c:' + bcolor(sd.ids) + '" data-a="quickWin" data-x="' + s.id + '|' + m.id + '|' + j + '">' + (r.kind === 'win' && r.side === j ? '<i class="crown">👑</i>' : '') + (sd.ids.length ? sd.ids.map(nm).map(esc).join(' & ') : '—') + (r.kind === 'win' && r.side === j ? '<em>ZWYCIĘZCA</em>' : '') + '</button>').join('<div class="vs">VS</div>') + '</div>' +
     (r.kind ? '' : '<div class="hint">Dotknij zwycięzcę</div>') + '</div>';
 }
 
@@ -163,7 +177,7 @@ SCR.roster = () => {
     '<div class="pills">' + fb('brand', 'all', 'Wszyscy') + U.brands.map((b) => fb('brand', b.id, esc(b.name))).join('') + fb('brand', 'fa', 'Bez brandu') + '</div>' +
     '<div class="pills">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + ' ' + fb('st', 'active', 'Aktywni') + fb('st', 'injured', 'Kontuzja') + fb('st', 'legend', 'Legendy') + fb('st', 'released', 'Zwolnieni') + fb('st', 'all', 'Każdy') + '</div></div>' +
     '<div class="pad"><button class="btn draftbtn" data-a="nav" data-x="' + base() + '/draft">🎲 Draft rosterów' + (U.draft ? ' (w toku: ' + D.progress(U.draft).done + '/' + D.progress(U.draft).total + ')' : '') + '</button>' + (U.lastDraft ? '<button class="btn ghost" data-a="dRevert">↶ Cofnij ostatni draft (' + U.lastDraft.moves.length + ')</button>' : '') + '<div class="muted small">' + list.length + ' zawodników' + (sel ? ' · zaznaczono ' + sel.size : '') + '</div><div class="card list">' +
-    list.map((s) => { const r = rec(s.id); const b = brand(s.brandId); return '<button class="row srow ' + (sel && sel.has(s.id) ? 'selected' : '') + '" data-a="' + (sel ? 'toggleSel' : 'nav') + '" data-x="' + (sel ? s.id : base() + '/s/' + s.id) + '"><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.alignment === 'heel' ? 'Heel' : 'Face') + (s.status !== 'active' ? ' · ' + stLabel(s.status) : '') + '</span></span><span class="rec">' + r.w + '-' + r.l + '-' + r.d + (r.streak ? ' <b class="' + (r.streak[0] === 'W' ? 'hot' : 'cold') + '">' + r.streak + '</b>' : '') + '</span></button>'; }).join('') + '</div></div>' +
+    list.map((s) => { const r = rec(s.id); const b = brand(s.brandId); return '<button class="row srow ' + (sel && sel.has(s.id) ? 'selected' : '') + '" data-a="' + (sel ? 'toggleSel' : 'nav') + '" data-x="' + (sel ? s.id : base() + '/s/' + s.id) + '"><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.alignment === 'heel' ? 'Heel' : 'Face') + (s.status !== 'active' ? ' · ' + stLabel(s.status) : '') + '</span></span><span class="rec">' + r.w + '-' + r.l + '-' + r.d + '</span>' + (r.streak ? streakChip(r.streak) : '') + '</button>'; }).join('') + '</div></div>' +
     (sel ? '<div class="bulk"><button class="btn" data-a="selAll">Zaznacz widocznych</button><button class="btn primary" data-a="bulkMove">Przenieś (' + sel.size + ')</button><button class="btn ghost" data-a="selOff">Anuluj</button></div>' : '<button class="fab" data-a="editSup" data-x="">+</button>');
   return shell('Roster', html, { tab: 'roster', right: '<button class="ib" data-a="selOn" aria-label="Zaznacz">' + (sel ? '✕' : '☑') + '</button>' });
 };
@@ -175,11 +189,11 @@ SCR.sup = (p) => {
   const held = U.titles.map((t) => ({ t, rs: (ST.reigns[t.id] || []).filter((x) => x.holders.includes(s.id)) })).filter((x) => x.rs.length);
   const cur = held.filter((x) => x.rs.some((q) => q.end == null));
   let tb = '';
-  if (tab === 'm') tb = r.matches.length ? '<div class="card list">' + r.matches.slice().reverse().map((x) => '<button class="row col" data-a="nav" data-x="' + base() + '/show/' + x.show.id + '"><div class="ml">' + outcomeBadge(x.outcome) + ' ' + matchLine(x.m) + '</div><div class="muted small">' + esc(x.show.name) + ' · ' + C.weekLabel(x.show.week) + ' · ' + matchMeta(x.m) + '</div></button>').join('') + '</div>' : '<div class="empty">Brak walk.</div>';
+  if (tab === 'm') tb = r.matches.length ? '<div class="card list">' + r.matches.slice().reverse().slice(0, view.pmore || 40).map((x) => '<button class="row col tl tl-' + x.outcome + '" data-a="nav" data-x="' + base() + '/show/' + x.show.id + '"><div class="ml">' + outcomeBadge(x.outcome) + ' ' + matchLine(x.m) + '</div><div class="muted small">' + esc(x.show.name) + ' · ' + C.weekLabel(x.show.week) + ' · ' + matchMeta(x.m) + '</div></button>').join('') + '</div>' + (r.matches.length > (view.pmore || 40) ? '<button class="btn ghost" data-a="pMore">Pokaż starsze walki (' + (r.matches.length - (view.pmore || 40)) + ')</button>' : '') : '<div class="empty">Brak walk. Walki pojawią się tu po wpisaniu wyników gali.</div>';
   if (tab === 't') tb = held.length ? held.map(({ t, rs }) => '<div class="card"><div class="h3">' + esc(t.name) + '</div>' + rs.map((q) => '<div class="row"><span>' + dayLabel(q.start) + (q.end == null ? ' – <b class="hot">obecnie</b>' : ' – ' + dayLabel(q.end)) + '</span><span class="small">' + q.days + ' dni · ' + q.defenses + ' obr.</span></div>').join('') + '</div>').join('') : '<div class="empty">Jeszcze bez tytułów.</div>';
-  if (tab === 'h') { const ops = C.opponents(ST, s.id); tb = ops.length ? '<div class="card list">' + ops.map((o) => { const h = C.headToHead(ST, s.id, o.id); return '<div class="row"><span>' + esc(nm(o.id)) + '</span><span class="rec"><b class="hot">' + h.w + '</b>-<b class="cold">' + h.l + '</b>-' + h.d + '</span></div>'; }).join('') + '</div>' : '<div class="empty">Brak bezpośrednich starć.</div>'; }
-  const html = '<div class="profhead" style="--c:' + (b ? b.color : '#666') + '"><div class="pname">' + esc(s.name) + '</div><div class="chips">' + chip(b) + '<span class="tag ' + s.alignment + '">' + (s.alignment === 'heel' ? 'HEEL' : 'FACE') + '</span><span class="tag">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</span>' + (s.status !== 'active' ? '<span class="tag">' + stLabel(s.status) + '</span>' : '') + (s.division ? '<span class="tag">' + esc(s.division) + '</span>' : '') + '</div>' +
-    (cur.length ? '<div class="belt">🏆 ' + cur.map((x) => esc(x.t.name)).join(' · ') + '</div>' : '') + '</div>' +
+  if (tab === 'h') { const ops = C.opponents(ST, s.id); tb = ops.length ? '<div class="card list">' + ops.map((o) => { const h = C.headToHead(ST, s.id, o.id); const tot = Math.max(1, h.w + h.l + h.d); return '<div class="row h2h"><span class="nmw"><b>' + esc(nm(o.id)) + '</b><span class="h2hbar"><i class="hw" style="width:' + (h.w * 100 / tot) + '%"></i><i class="hl" style="width:' + (h.l * 100 / tot) + '%"></i></span></span><span class="rec"><b class="hot">' + h.w + '</b>-<b class="cold">' + h.l + '</b>-' + h.d + '</span></div>'; }).join('') + '</div>' : '<div class="empty">Brak bezpośrednich starć.</div>'; }
+  const me = C.ranking(U, ST, {}).find((x) => x.id === s.id); const html = '<div class="profhead arenahead phero" style="--c:' + (b ? b.color : '#666') + '"><div class="prank">' + (me ? '<span class="medal m' + Math.min(me.rank, 4) + '">' + me.rank + '</span><small>ranking</small>' : '<span class="medal m4">–</span><small>bez walk</small>') + '</div><div class="pname">' + esc(s.name) + '</div><div class="precord"><b>' + r.w + '</b><i>W</i><b>' + r.l + '</b><i>P</i><b>' + r.d + '</b><i>R</i>' + streakChip(r.streak) + '</div><div class="chips">' + chip(b) + '<span class="tag ' + s.alignment + '">' + (s.alignment === 'heel' ? 'HEEL' : 'FACE') + '</span><span class="tag">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</span>' + (s.status !== 'active' ? '<span class="tag">' + stLabel(s.status) + '</span>' : '') + (s.division ? '<span class="tag">' + esc(s.division) + '</span>' : '') + '</div>' +
+    (cur.length ? '<div class="pbelts">' + cur.map((x) => '<div class="pbelt"><img src="' + BELT + '" alt=""><span>' + esc(x.t.name) + '</span></div>').join('') + '</div>' : '') + '</div>' +
     '<div class="pad"><div class="stats4"><div><b>' + r.w + '</b><span>Wygrane</span></div><div><b>' + r.l + '</b><span>Porażki</span></div><div><b>' + r.d + '</b><span>Remisy</span></div><div><b>' + pct(r.pct) + '</b><span>Skut.</span></div></div>' +
     '<div class="stats4 sm"><div><b>' + r.sw + '-' + r.sl + '-' + r.sd + '</b><span>Singiel</span></div><div><b>' + r.tw + '-' + r.tl + '-' + r.td + '</b><span>Tag / multi</span></div><div><b class="' + (r.streak[0] === 'W' ? 'hot' : 'cold') + '">' + (r.streak || '—') + '</b><span>Seria</span></div><div><b>' + held.reduce((a, x) => a + x.rs.length, 0) + '</b><span>Panowania</span></div></div>' +
     rankCard(s) +
@@ -200,7 +214,7 @@ SCR.title = (p) => {
   const t = title(p[0]); if (!t) return SCR.titles(); const rs = (ST.reigns[t.id] || []).slice().reverse(); const c = ST.champ(t.id);
   const lost = (r) => !r.lostAt ? '' : r.lostAt.vacated ? 'zwakowany' : r.lostAt.cashIn ? 'cash-in' : 'stracony w walce';
   const html = '<div class="showhead thead" style="--c:' + bcolor([t.brandId]) + '">' + (t.kind === 'mitb' ? '' : '<img class="theadbelt" src="' + BELT + '" alt="">') + '<div class="lbl">' + (t.kind === 'mitb' ? '💼 Walizka' : '🏆 ' + (t.type === 'tag' ? 'Pas tag team' : 'Pas singlowy')) + '</div><div class="h1">' + esc(t.name) + '</div><div class="big">' + (c ? holdersName(c.holders) : 'WAKAT') + '</div>' + (c ? '<div>' + c.days + ' dni · ' + c.weeks + ' tyg. · ' + c.defenses + ' obron</div>' : '') + '</div><div class="pad">' +
-    '<div class="btnrow"><button class="btn primary" data-a="setChamp" data-x="' + t.id + '">' + (t.kind === 'mitb' ? 'Ustaw posiadacza' : 'Ustaw mistrza / dawne panowanie') + '</button>' + (c ? '<button class="btn ghost" data-a="vacate" data-x="' + t.id + '">Zwakuj</button>' : '') + '</div>' +
+    '<div class="btnrow"><button class="btn primary" data-a="setChamp" data-x="' + t.id + '">' + (t.kind === 'mitb' ? 'Ustaw posiadacza' : 'Ustaw mistrza (też z przeszłości)') + '</button>' + (c ? '<button class="btn ghost" data-a="vacate" data-x="' + t.id + '">Zwakuj</button>' : '') + '</div>' +
     '<h3 class="sec">Historia panowań (' + rs.length + ')</h3>' + (rs.length ? rs.map((r, i) => '<div class="card reign"><div class="rn">#' + (rs.length - i) + '</div><div class="rb"><div class="h3">' + holdersName(r.holders) + '</div><div class="small">' + dayLabel(r.start) + ' → ' + (r.end == null ? '<b class="hot">obecnie</b>' : dayLabel(r.end)) + '</div><div class="small muted">' + r.days + ' dni (' + r.weeks + ' tyg.) · ' + r.defenses + ' obron' + (r.manual ? ' · wpis ręczny' : '') + (r.end != null ? ' · ' + lost(r) : '') + '</div></div><button class="ib sm" data-a="adjDef" data-x="' + t.id + '|' + r.start + '" aria-label="Dodaj obrony">±</button></div>').join('') : '<div class="empty">Brak panowań. Ustaw mistrza albo rozegraj walkę o pas.</div>') +
     (U.titleEvents.filter((e) => e.titleId === t.id).length ? '<h3 class="sec">Wpisy ręczne</h3><div class="card list">' + U.titleEvents.filter((e) => e.titleId === t.id).map((e) => '<div class="row"><span class="small">' + (e.kind === 'set' ? 'Mistrz: ' + holdersName(e.holders) : e.kind === 'vacate' ? 'Zwakowanie' : 'Obrony ' + (e.count > 0 ? '+' : '') + e.count) + ' · ' + dayLabel(C.dayNum(e.week, e.dow)) + '</span><button class="ib sm" data-a="delTE" data-x="' + e.id + '">🗑</button></div>').join('') + '</div>' : '') +
     '<button class="btn ghost" data-a="editTitle" data-x="' + t.id + '">Edytuj pas</button></div>';
@@ -344,14 +358,14 @@ function matchEditor(show, m0) {
     const r = d.result || {};
     return sh(isNew ? 'Nowa walka' : 'Edycja walki',
       '<div class="lbl">Typ walki / stypulacja</div><button class="bigsel selbtn" data-a="mTypePick"><span>' + esc(d.type) + '</span><i>▾</i></button>' +
-      '<div class="lbl">Strony – dotknij strony, aby wybrać zawodników</div>' + d.sides.map((s, i) => { const win = r.kind === 'win' && r.side === i; return '<div class="sideed ' + (win ? 'win' : '') + '"><button class="sname ' + (s.ids.length ? '' : 'empty') + '" data-a="mPick" data-x="' + i + '">' + (s.ids.length ? '<span>' + s.ids.map(nm).map(esc).join(' &amp; ') + '</span><i class="chg">zmień</i>' : '<span>＋ Dodaj zawodnika' + (multiType(d.type) ? 'ów' : '') + '</span>') + '</button><button class="wbtn ' + (win ? 'on' : '') + '" data-a="mWin" data-x="' + i + '" aria-label="Zwycięzca">' + (win ? '🏆 Wygrał' : 'Wygrał?') + '</button>' + (d.sides.length > 2 ? '<button class="ib sm" data-a="mDelSide" data-x="' + i + '" aria-label="Usuń stronę">✕</button>' : '') + '</div>'; }).join('') +
+      '<div class="lbl">Strony – dotknij strony, aby wybrać zawodników</div>' + d.sides.map((s, i) => { const win = r.kind === 'win' && r.side === i; const lose = r.kind === 'win' && r.side !== i; const bb = brand((sup(s.ids[0]) || {}).brandId); return '<div class="sideed ' + (win ? 'win' : lose ? 'lose' : '') + '" style="--c:' + (bb ? bb.color : '#6b7280') + '"><button class="sname ' + (s.ids.length ? '' : 'empty') + '" data-a="mPick" data-x="' + i + '">' + (s.ids.length ? '<span class="snm">' + (win ? '<i class="crown">👑</i>' : '') + s.ids.map(nm).map(esc).join(' &amp; ') + '<small>' + (bb ? esc(bb.name) : 'wolny agent') + ' · ' + s.ids.map((x) => { const q = rec(x); return q.w + '-' + q.l + '-' + q.d; }).join(' / ') + '</small></span><i class="chg">zmień</i>' : '<span>＋ Dodaj zawodnika' + (multiType(d.type) ? 'ów' : '') + '</span>') + '</button><button class="wbtn ' + (win ? 'on' : '') + '" data-a="mWin" data-x="' + i + '" aria-label="Zwycięzca" aria-pressed="' + win + '">' + (win ? '👑 Wygrał' : 'Wygrał?') + '</button>' + (d.sides.length > 2 ? '<button class="ib sm" data-a="mDelSide" data-x="' + i + '" aria-label="Usuń stronę">✕</button>' : '') + '</div>'; }).join('<div class="vs mvs">VS</div>') +
       '<div class="btnrow"><button class="btn" data-a="mAddSide">+ Strona</button><button class="btn ' + (r.kind === 'draw' ? 'primary' : '') + '" data-a="mRes" data-x="draw">Remis</button><button class="btn ' + (r.kind === 'nc' ? 'primary' : '') + '" data-a="mRes" data-x="nc">No contest</button><button class="btn ghost" data-a="mRes" data-x="">Bez wyniku</button></div>' +
       rivBlock() +
       '<div class="lbl">Zakończenie</div><div class="pills wrap">' + FINISHES.map((f) => '<button class="pill ' + (d.finish === f ? 'on' : '') + '" data-a="mFin" data-x="' + f + '">' + f + '</button>').join('') + '</div>' +
       '<div class="lbl">Stawka: pas(y) / walizka (zaznacz 2 dla double title)</div><div class="pills wrap">' + showTitles.map((t) => '<button class="pill ' + (d.titleIds.includes(t.id) ? 'on' : '') + '" data-a="mTitle" data-x="' + t.id + '">' + (t.kind === 'mitb' ? '💼 ' : '') + esc(t.name) + '</button>').join('') + (others.length ? '<select data-a-change="mTitleSel"><option value="">inny pas…</option>' + others.map((t) => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('') + '</select>' : '') + '</div>' +
       cashBox() +
       '<label class="fl">Notatki<textarea data-a-input="mNotes" rows="2">' + esc(d.notes) + '</textarea></label>',
-      '<button class="btn big primary" data-a="mSave">Zapisz walkę</button>' + (isNew ? '' : '<button class="btn ghost danger" data-a="mDel">Usuń walkę</button>'));
+      '<button class="btn big primary" data-a="mSave">Zapisz walkę</button>' + (isNew ? '<button class="btn ghost" data-a="mSaveNext">Zapisz i dodaj kolejną</button>' : '<button class="btn ghost danger" data-a="mDel">Usuń walkę</button>'));
   };
   const cashBox = () => {
     const cases = U.titles.filter((t) => t.kind === 'mitb').map((t) => ({ t, c: ST.champ(t.id) })).filter((x) => x.c || (d.cashIn && d.cashIn.briefcaseId === x.t.id));
@@ -401,13 +415,15 @@ function matchEditor(show, m0) {
     if (h && !d.sides.some((s) => s.ids.includes(h))) d.sides.push({ ids: [h], cash: true });
     autoRiv(); drawSheet();
   };
-  A.mSave = () => { haptic();
+  A.mSaveNext = () => A.mSave(true);
+  A.mSave = (next) => { haptic(true);
     d.sides = d.sides.filter((s, i) => s.ids.length || i < 2);
     if (d.sides.filter((s) => s.ids.length).length < 1) { toast('Wybierz zawodników'); return; }
     if (d.result && d.result.kind === 'win' && !d.sides[d.result.side]) d.result = { kind: null };
     if (newRiv) { const rv = { id: C.uid('r'), name: newRiv.name, brandId: show.brandIds.length === 1 ? show.brandIds[0] : null, stage: 'Budowanie', sides: newRiv.sides, log: [], week: show.week }; U.rivalries.push(rv); d.rivalryId = rv.id; }
     if (isNew) show.matches.push(d); else show.matches[show.matches.findIndex((x) => x.id === d.id)] = d;
-    changed(); closeSheet(); render(); toast('Zapisano walkę');
+    changed(); closeSheet(); render(); const w = d.result && d.result.kind === 'win' ? d.sides[d.result.side].ids.map(nm).join(' & ') : ''; celebrate('Walka zapisana', w ? '👑 ' + w : (d.result && d.result.kind === 'draw' ? 'Remis' : '')); toast('Zapisano walkę');
+    if (next === true) setTimeout(() => A.addMatch(show.id), 420);
   };
   A.mDel = () => { withUndo('Usunięto walkę', () => { show.matches = show.matches.filter((x) => x.id !== d.id); }); closeSheet(); render(); };
   autoRiv();
@@ -534,6 +550,7 @@ async function fillBackups() { const el = $('#bkbox'); const list = (await backu
     (list.length ? '<div class="list">' + list.map((b) => '<div class="row"><span>' + when(b.at) + ' <span class="muted small">· ' + (b.n || 0) + ' walk</span></span><button class="btn sm" data-a="bkRestore" data-x="' + b.at + '">Przywróć</button></div>').join('') + '</div>' : '') +
     '<button class="btn ghost" data-a="bkNow">Zrób kopię teraz</button>'; }
 Object.assign(A, {
+  pMore: () => { view.pmore = (view.pmore || 40) + 60; render(); },
   bkNow: async () => { await flush(); await autoBackup(U, true); toast('Kopia zapisana'); fillBackups(); },
   bkRestore: async (at) => { const b = (await backups(U.id)).find((x) => String(x.at) === String(at)); if (!b) return; const snap = JSON.stringify(U); U = C.migrate(JSON.parse(b.data)); changed(); render(); snack('Przywrócono kopię', snap); },
   quickU: () => { const u = C.newUniverse({ name: 'Moje Universe', seed: true, startMonth: 4 }); const nxt = u.brands.find((b) => /nxt/i.test(b.name)); if (nxt) C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: null }); U = u; recalc(); dirty = true; flush(); haptic(); go('#/u/' + u.id + '/home'); setTimeout(() => startTour(), 500); },
@@ -579,7 +596,7 @@ function searchHtml(q) { q = (q || '').trim().toLowerCase(); if (q.length < 2) r
   add('Rywalizacje', U.rivalries.filter((x) => x.name.toLowerCase().includes(q) || x.sides.flat().some((id) => nm(id).toLowerCase().includes(q))).map((x) => row(B + '/r/' + x.id, esc(x.name), esc(x.stage))));
   add('Gale', U.shows.filter((x) => x.matches.length && x.name.toLowerCase().includes(q)).sort((a, b) => b.week - a.week).map((x) => row(B + '/show/' + x.id, esc(x.name), C.weekLabel(x.week))));
   return out.join('') || '<div class="empty">Nic nie znaleziono.</div>'; }
-window.__test = { C, perf: async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 30)); const t = performance.now(); await render(); return performance.now() - t; }, autoBackup: (f) => autoBackup(U, f), backups: () => backups(U.id), searchHtml, D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+window.__test = { back: () => handleBack(), C, perf: async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 30)); const t = performance.now(); await render(); return performance.now() - t; }, autoBackup: (f) => autoBackup(U, f), backups: () => backups(U.id), searchHtml, D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
 
 
 // ---------- brand deletion ----------
@@ -619,7 +636,7 @@ function draftPool() {
     (U.lastDraft ? '<button class="btn ghost" data-a="dRevert">↶ Cofnij ostatni draft (' + U.lastDraft.moves.length + ' zawodników)</button>' : '') +
     '<div class="muted small">' + list.length + ' widocznych · wybrano ' + f.sel.size + '</div><div class="card list">' +
     list.map((s) => { const b = brand(s.brandId); return '<button class="row srow" data-a="dpTog" data-x="' + s.id + '"><span class="cb ' + (f.sel.has(s.id) ? 'on' : '') + '">✓</span><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + ' · ' + (b ? esc(b.name) : 'wolny agent') + '</span></span></button>'; }).join('') + '</div></div>' +
-    '<div class="bulk"><button class="btn big primary" data-a="dpGo">Dalej (' + f.sel.size + ') ›</button></div>';
+    '<div class="bulk"><button class="btn big primary" data-a="dpGo" ' + (f.sel.size ? '' : 'disabled') + '>' + (f.sel.size ? 'Dalej (' + f.sel.size + ') ›' : 'Dalej (0) – zaznacz zawodników') + '</button></div>';
   return shell('Draft – wybór puli', html, { back: true, tab: 'roster', sub: 'Runda 1 z 2' });
 }
 function draftPlay(d) {
@@ -647,7 +664,7 @@ function draftPlay(d) {
   const title = members.length > 1 ? esc(team ? team.name : members.map((m) => m.name).join(' & ')) : esc(s.name);
   const sub = members.length > 1 ? '<div class="dsub">' + members.map((m) => esc(m.name)).join(' · ') + '</div>' : '<div class="dsub">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</div>';
   const brandLine = members.length > 1 ? [...new Set(members.map((m) => (brand(m.brandId) || { name: 'wolny agent' }).name))].join(' / ') : null;
-  const card = '<div class="dcardwrap"><div class="dcard back"></div><div class="dcard ' + (members.length > 1 ? 'teamcard' : '') + '" id="dcard" style="--c:' + bcol(s.brandId) + '"><div class="dname">' + title + '</div>' + sub + '<div class="dsub">Obecnie: ' + (members.length > 1 ? esc(brandLine) : (cb ? '<span class="bchip" style="--c:' + cb.color + '">' + esc(cb.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">wolny agent</span>')) + '</div>' + partnersHtml + '<div class="dhint">' + (n <= 4 ? 'przesuń w stronę rosteru' : 'wybierz roster poniżej') + '</div></div></div>';
+  const card = '<div class="dcardwrap"><div class="dcard back"></div><div class="dcard ' + (members.length > 1 ? 'teamcard' : '') + '" id="dcard" style="--c:' + bcol(s.brandId) + '"><div class="dmono">' + esc(members.map((m) => m.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2)).join('·').slice(0, 5)) + '</div><div class="dname">' + title + '</div>' + sub + '<div class="dsub">Obecnie: ' + (members.length > 1 ? esc(brandLine) : (cb ? '<span class="bchip" style="--c:' + cb.color + '">' + esc(cb.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">wolny agent</span>')) + '</div>' + partnersHtml + '<div class="dhint">' + (n <= 4 ? 'przesuń w stronę rosteru' : 'wybierz roster poniżej') + '</div></div></div>';
   const stage = n <= 4 ? '<div class="dstage' + (n >= 3 ? ' up' : '') + (n >= 4 ? ' down' : '') + '">' + d.targets.map(zone).join('') + card + '</div>' : '<div class="dstage many">' + card + '<div class="dgrid">' + d.targets.map(zone).join('') + '</div></div>';
   const html = '<div class="dscr"><div class="dprog"><div class="pb"><i style="width:' + Math.round(pr.done * 100 / Math.max(1, pr.total)) + '%"></i></div><b id="dcount">' + pr.done + '/' + pr.total + '</b></div>' + stage +
     '<div class="dact"><button class="btn" data-a="dRosters">☰ Rostery</button><button class="btn" data-a="dUndo" ' + (d.hist.length ? '' : 'disabled') + '>↶ Cofnij</button><button class="btn" data-a="dSkip" ' + (d.queue.length > 1 ? '' : 'disabled') + '>Pomiń</button><button class="btn ghost" data-a="dFinish">Zakończ</button></div></div>';
@@ -670,7 +687,7 @@ Object.assign(A, {
   dpAll: () => { dpVisible().forEach((s) => view.dp.sel.add(s.id)); render(); },
   dpNone: () => { dpVisible().forEach((s) => view.dp.sel.delete(s.id)); render(); },
   dpT: (id) => { const t = view.dp.targets; t.has(id) ? t.delete(id) : t.add(id); render(); },
-  dpGo: () => { const f = view.dp; if (!f.sel.size) { toast('Zaznacz zawodników do draftu'); return; } if (f.targets.size < 2) { toast('Wybierz co najmniej 2 rostery'); return; }
+  dpGo: () => { const f = view.dp; if (!f.sel.size) { toast('Dalej (0) – zaznacz zawodników'); return; } if (f.targets.size < 2) { toast('Wybierz co najmniej 2 rostery'); return; }
     U.draft = D.startDraft(U, [...f.sel], { targets: U.brands.map((b) => b.id).filter((id) => f.targets.has(id)), order: f.order, together: !!f.together }); view.dp = null; saveDraft(); render(); },
   dUndo: () => { if (dbusy) return; D.undo(U.draft); saveDraft(); render(); },
   dSkip: () => { if (dbusy) return; if (D.skip(U.draft)) { saveDraft(); render(); } },

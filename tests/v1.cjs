@@ -12,7 +12,7 @@ let pass = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pass
   await page.click('[data-a=quickU]'); await page.waitForSelector('.herocard'); await page.waitForSelector('#tour .ttip'); ok((await page.innerText('#tour')).includes('1/6'), 'guided tour starts after quick start'); await shot('15_przewodnik'); for (let i = 0; i < 5; i++) await page.click('#tour [data-a=tourNext]'); ok((await page.innerText('#tour')).includes('6/6'), 'tour walks all 6 steps'); await page.click('#tour [data-a=tourEnd]'); ok(!(await page.$('#tour')), 'tour closes');
   const brands = await page.evaluate(() => window.__test.U.brands.map((b) => b.name)); ok(brands.length === 2 && !brands.some((b) => /nxt/i.test(b)), 'quick start = RAW + SmackDown only (' + brands.join(', ') + ')');
   ok((await page.innerText('.herocard')).toLowerCase().includes('wpisz wyniki'), 'Pulpit hero shows next show + WPISZ WYNIKI');
-  await page.click('.herocard [data-a=openSlot]'); await page.waitForSelector('#sheet.on'); ok((await page.innerText('#sheet')).includes('Nowa walka'), 'WPISZ WYNIKI opens the new match editor directly');
+  await page.click('.herocard [data-a=openSlot]'); await page.waitForSelector('#sheet.on'); ok((await page.innerText('#sheet')).toLowerCase().includes('nowa walka'), 'WPISZ WYNIKI opens the new match editor directly');
   await page.click('.shead [data-a=closeSheet]'); await page.waitForTimeout(200);
   // seed some results for nicer screens + stress universe
   await page.evaluate(() => { const T = window.__test; const U = T.U; const C = T.C; const ids = U.superstars.filter((s) => s.brandId).map((s) => s.id); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
