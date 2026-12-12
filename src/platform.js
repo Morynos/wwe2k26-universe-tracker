@@ -2,6 +2,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
 const ApkInstallerNative = registerPlugin('ApkInstaller');
 export const isNative = () => !!window.__forceNative || Capacitor.isNativePlatform(); // __forceNative: test hook
 export const apk = () => window.__apkStub || ApkInstallerNative; // native updater plugin (stub in tests)
@@ -31,3 +32,5 @@ export function pickFile() {
     i.onchange = () => { const f = i.files[0]; if (!f) return res(null); const r = new FileReader(); r.onload = () => res({ name: f.name, text: r.result }); r.readAsText(f); i.remove(); };
     document.body.appendChild(i); i.click(); });
 }
+
+export function haptic(strong) { try { if (Capacitor.isNativePlatform()) Haptics.impact({ style: strong ? ImpactStyle.Heavy : ImpactStyle.Medium }); else if (navigator.vibrate && window.matchMedia('(pointer:coarse)').matches) navigator.vibrate(12); } catch (e) {} }

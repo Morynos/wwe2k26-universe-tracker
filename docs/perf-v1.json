@@ -1,0 +1,15 @@
+{
+ "matches": 2900,
+ "cpuThrottle": 4,
+ "medianRenderMs": {
+  "home": 43,
+  "cal": 79,
+  "roster": 44,
+  "titles": 27,
+  "rank": 35,
+  "riv": 6,
+  "s": 22,
+  "show": 8,
+  "settings": 9
+ }
+}

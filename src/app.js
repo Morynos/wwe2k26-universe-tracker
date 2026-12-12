@@ -1,8 +1,9 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
-const VERSION = '0.4.0';
+const BELT = 'IMG_belt.webp';
+const VERSION = '1.0.0';
 import * as DBS from './storage.js';
-import { saveJson, shareJson, pickFile, isNative, apk } from './platform.js';
+import { saveJson, shareJson, pickFile, isNative, apk, haptic } from './platform.js';
 import * as UP from './core/update.js';
 import * as D from './core/draft.js';
 
@@ -16,12 +17,21 @@ let sheet = null; let pendingGo = null; const goAfter = (h) => { pendingGo = h; 
 // ---------- persistence ----------
 async function loadIndex() { index = (await DBS.get('index')) || []; }
 async function saveIndex() { await DBS.set('index', index); }
-async function openUniverse(id) { if (U && U.id === id) return; await savingP; U = C.migrate(await DBS.get('u:' + id)); recalc(); }
+async function openUniverse(id) { if (U && U.id === id) return; await savingP;
+  let raw = null; try { raw = await DBS.get('u:' + id); if (!raw || !Array.isArray(raw.superstars) || !Array.isArray(raw.shows)) throw new Error('bad'); U = C.migrate(raw); recalc(); }
+  catch (e) { const bk = (await safeGet('bk:' + id)) || []; if (bk.length) { U = C.migrate(JSON.parse(bk[bk.length - 1].data)); recalc(); dirty = true; flush(); setTimeout(() => toast('Zapis był uszkodzony – przywrócono ostatnią kopię automatyczną'), 300); } else { U = null; ST = null; setTimeout(() => toast('Nie udało się odczytać uniwersum. Zaimportuj kopię JSON.'), 300); } } }
+async function safeGet(k) { try { return await DBS.get(k); } catch (e) { return null; } }
+const BK_N = 5, BK_EVERY = 20 * 60 * 1000;
+async function autoBackup(UU, force) { try { const k = 'bk:' + UU.id; const list = (await safeGet(k)) || []; const last = list[list.length - 1];
+  if (!force && last && Date.now() - last.at < BK_EVERY) return; list.push({ at: Date.now(), data: JSON.stringify(UU), n: (UU.shows || []).reduce((a, x) => a + x.matches.length, 0) }); while (list.length > BK_N) list.shift(); await DBS.set(k, list); } catch (e) { /* backups are best-effort */ } }
+async function backups(id) { return (await safeGet('bk:' + id)) || []; }
 function recalc() { ST = U ? C.compute(U) : null; }
 function changed() { recalc(); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 250); }
 let savingP = Promise.resolve();
 function flush() { if (!dirty || !U) return savingP; dirty = false; const UU = U; savingP = savingP.then(() => doSave(UU)); return savingP; }
-async function doSave(U) { U.updated = new Date().toISOString(); await DBS.set('u:' + U.id, U);
+async function doSave(U) { U.updated = new Date().toISOString();
+  try { await DBS.set('u:' + U.id, U); } catch (e) { try { for (const x of index) if (x.id !== U.id) await DBS.del('bk:' + x.id); await DBS.set('u:' + U.id, U); toast('Mało miejsca – usunięto stare kopie automatyczne innych uniwersów'); } catch (e2) { dirty = true; toast('Brak miejsca w pamięci! Zrób eksport kopii i usuń niepotrzebne uniwersa.'); return; } }
+  autoBackup(U);
   const m = index.find((x) => x.id === U.id); if (m) { m.name = U.name; m.updated = U.updated; } else index.push({ id: U.id, name: U.name, updated: U.updated }); await saveIndex(); toastSaved(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 window.addEventListener('pagehide', flush);
@@ -39,7 +49,11 @@ const rec = (id) => ST.rec[id] || { w: 0, l: 0, d: 0, sw: 0, sl: 0, sd: 0, tw: 0
 const pct = (x) => Math.round(x * 100) + '%';
 const go = (h) => { location.hash = h; };
 const base = () => '#/u/' + U.id;
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2200); }
+function toast(t) { const el = $('#toast'); el.classList.remove('snack'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2200); }
+let undoSnap = null;
+function snack(label, snap) { undoSnap = snap; const el = $('#toast'); el.innerHTML = '<span>' + esc(label) + '</span><button class="undo" data-a="undo">Cofnij</button>'; el.classList.add('on', 'snack'); clearTimeout(el._t); el._t = setTimeout(() => { el.classList.remove('on', 'snack'); undoSnap = null; }, 6000); haptic(); }
+function withUndo(label, fn) { const snap = JSON.stringify(U); fn(); changed(); snack(label, snap); }
+A.undo = () => { if (!undoSnap) return; U = C.migrate(JSON.parse(undoSnap)); undoSnap = null; changed(); $('#toast').classList.remove('on', 'snack'); toast('Cofnięto'); render(); };
 function toastSaved() { const el = $('#saved'); if (!el) return; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 900); }
 const chip = (b) => b ? '<span class="bchip" style="--c:' + b.color + '">' + esc(b.short || b.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">FA</span>';
 const outcomeBadge = (o) => '<span class="ob ob-' + o + '">' + (o === 'W' ? 'W' : o === 'L' ? 'P' : o === 'D' ? 'R' : 'NC') + '</span>';
@@ -57,41 +71,53 @@ function matchMeta(m) {
 }
 
 // ---------- layout ----------
+const NAVI = {"home":"<svg viewBox=\"0 0 24 24\"><path d=\"M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z\"/></svg>","cal":"<svg viewBox=\"0 0 24 24\"><path d=\"M7 2v3M17 2v3M3 8h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><path d=\"M7 12h3v3H7zM14 12h3v3h-3z\"/></svg>","roster":"<svg viewBox=\"0 0 24 24\"><circle cx=\"8\" cy=\"8\" r=\"3.5\"/><circle cx=\"16.5\" cy=\"8.5\" r=\"3\"/><path d=\"M1.5 20c0-4 3-6.5 6.5-6.5s6.5 2.5 6.5 6.5zM14 20c.2-2.4-.6-4.4-2-5.8 1.3-.6 2.9-.9 4.5-.7 3 .4 5.5 2.6 5.5 6.5z\"/></svg>","titles":"<svg viewBox=\"0 0 24 24\"><path d=\"M1 9h4l2-3h10l2 3h4v6h-4l-2 3H7l-2-3H1z\" opacity=\".45\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/></svg>","riv":"<svg viewBox=\"0 0 24 24\"><path d=\"M3 3l8 8-2 2-8-8V3zM21 3v2l-8 8-2-2 8-8zM5 16l3 3-2 2-3-3zM19 16l2 2-2 3-3-3z\"/><path d=\"M8 14l2 2-3 3-2-2zM16 14l3 3-2 2-3-3z\"/></svg>","rank":"<svg viewBox=\"0 0 24 24\"><path d=\"M3 14h4v7H3zM10 9h4v12h-4zM17 4h4v17h-4z\"/></svg>"};
 function shell(title, body, opts = {}) {
   const tab = opts.tab;
-  const tabs = [['home', 'Pulpit', '◆'], ['cal', 'Kalendarz', '▦'], ['roster', 'Roster', '☰'], ['titles', 'Pasy', '★'], ['riv', 'Rywalizacje', '⚔'], ['rank', 'Ranking', '▲']];
+  const tabs = [['home', 'Pulpit'], ['cal', 'Kalendarz'], ['roster', 'Roster'], ['titles', 'Pasy'], ['riv', 'Rywalizacje'], ['rank', 'Ranking']];
   return '<header class="top" style="--c:' + (opts.color || 'var(--accent)') + '">' + (opts.back ? '<button class="ib" data-a="back" aria-label="Wstecz">‹</button>' : '<button class="ib logo" data-a="nav" data-x="#/">2K26</button>') +
     '<div class="tt"><div class="t1">' + title + '</div>' + (opts.sub ? '<div class="t2">' + opts.sub + '</div>' : '') + '</div>' +
-    (opts.right || '<button class="ib" data-a="nav" data-x="' + base() + '/settings" aria-label="Ustawienia">⚙</button>') + '<span id="saved">✓</span></header>' +
+    (opts.right || '<button class="ib" data-a="search" aria-label="Szukaj">⌕</button><button class="ib" data-a="nav" data-x="' + base() + '/settings" aria-label="Ustawienia">⚙</button>') + '<span id="saved">✓</span></header>' +
     '<main class="scr ' + (opts.cls || '') + '">' + body + '</main>' +
-    '<nav class="tabs">' + tabs.map(([k, l, i]) => '<button class="' + (tab === k ? 'on' : '') + '" data-a="nav" data-x="' + base() + '/' + k + '"><b>' + i + '</b><span>' + l + '</span></button>').join('') + '</nav>';
+    '<nav class="tabs">' + tabs.map(([k, l]) => '<button class="' + (tab === k ? 'on' : '') + '" data-a="nav" data-x="' + base() + '/' + k + '"' + (tab === k ? ' aria-current="page"' : '') + '><b>' + NAVI[k] + '</b><span>' + l + '</span></button>').join('') + '</nav>';
 }
 
 // ---------- screens ----------
 const SCR = {};
-SCR.universes = () => '<header class="top hero"><div class="tt"><div class="brandmark">2K26 <em>UNIVERSE</em> TRACKER</div><div class="t2">Twoje uniwersa (zapisy)</div></div></header><main class="scr pad">' +
+SCR.universes = () => '<header class="top hero"><div class="tt"><img class="hicon" src="IMG_icon.webp" alt=""><div class="brandmark">2K26 <em>UNIVERSE</em> TRACKER</div><div class="t2">Twoje uniwersa (zapisy)</div></div></header><main class="scr pad">' +
   (index.length ? index.slice().sort((a, b) => (b.updated || '').localeCompare(a.updated || '')).map((x) => '<button class="card ucard" data-a="openU" data-x="' + x.id + '"><div class="h2">' + esc(x.name) + '</div><div class="muted">Ostatnio: ' + (x.updated ? new Date(x.updated).toLocaleString('pl-PL') : '—') + '</div></button>').join('') : '<div class="empty">Nie masz jeszcze żadnego uniwersum.<br>Utwórz pierwsze poniżej.</div>') +
-  '<button class="btn big primary" data-a="newU">+ Nowe uniwersum</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button>' +
-  '<p class="muted small">Dane są zapisywane tylko na tym urządzeniu (' + DBS.mode + '). Rób regularnie kopię JSON w Ustawieniach.</p></main>';
+  (index.length ? '' : '<section class="welcome glass"><div class="h2">Witaj! 👋</div><ol class="steps"><li><b>Utwórz uniwersum</b> – jednym dotknięciem, z gotowym rosterem WWE 2K26.</li><li><b>Wpisuj wyniki</b> gal z gry – pasy, serie i ranking policzą się same.</li><li><b>Śledź historię</b> – rywalizacje, panowania, draft rosterów.</li></ol><button class="btn big bigred" data-a="quickU">⚡ Szybki start: RAW + SmackDown</button><p class="hint">Gotowy roster i kalendarz. Wszystko zmienisz później w Ustawieniach.</p></section>') +
+  '<button class="btn big ' + (index.length ? 'primary' : '') + '" data-a="newU">+ Nowe uniwersum</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button><button class="btn ghost" data-a="help">❔ Pomoc i najczęstsze pytania</button>' +
+  '<p class="muted small">Dane są zapisywane tylko na tym urządzeniu. Aplikacja sama robi kopie automatyczne, a w Ustawieniach możesz zapisać kopię do pliku.</p></main>';
 
+const streakChip = (st) => { if (!st) return '<span class="stk n">—</span>'; const k = st[0]; const n = st.slice(1); return '<span class="stk ' + (k === 'W' ? 'w' : k === 'L' ? 'l' : 'n') + '" title="' + (k === 'W' ? 'seria wygranych' : k === 'L' ? 'seria porażek' : 'remis') + '">' + (k === 'W' ? 'W' : k === 'L' ? 'P' : 'R') + n + (k === 'W' ? ' ▲' : k === 'L' ? ' ▼' : '') + '</span>'; };
+const medal = (n) => '<span class="medal m' + Math.min(n, 4) + '">' + n + '</span>';
+const shortTitle = (t) => { const n = t.name.replace(/ Championship$/i, '').replace(/^(WWE|Women's|Undisputed WWE) /, (m) => m === "Women's " ? "Women's " : ''); return n; };
+function champCard(t, c) { return '<button class="ccard" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="cname">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div><img class="beltimg" src="' + BELT + '" alt="" loading="lazy"><div class="ctitle">' + esc(shortTitle(t)) + '</div></button>'; }
+function heroCard(wk) {
+  let nx = null; for (let k = wk; k < wk + 8 && !nx; k++) { const sl = C.slotsForWeek(U, k); nx = sl.find((x) => !(x.matches || []).length || (x.matches || []).some((m) => !m.result || !m.result.kind)) || null; }
+  if (!nx) return '<section class="herocard"><div class="hk">Wszystko wpisane</div><div class="hn">' + C.weekLabel(wk) + '</div><div class="hd">Wyniki najbliższych gal są już zapisane.</div><button class="btn bigred" data-a="week" data-x="1">Następny tydzień ›</button><img class="hstar" src="' + BELT + '" alt=""></section>';
+  const d = C.fromKey(nx.week);
+  return '<section class="herocard"><div class="hk">' + (nx.kind === 'ple' ? 'Następna gala PLE:' : 'Następna gala:') + '</div><div class="hn">' + esc(nx.name) + '</div><div class="hd">📅 ' + C.DAYS[nx.dow] + ' · ' + C.MONTHS[d.m] + ', tydzień ' + d.w + ' · rok ' + d.y + (nx.week > wk ? ' · za ' + (nx.week - wk) + ' tyg.' : '') + '</div><button class="btn bigred" data-a="openSlot" data-x="' + esc(nx.slot) + '" data-w="' + nx.week + '" data-new="1">✎ Wpisz wyniki</button><img class="hstar" src="' + BELT + '" alt=""></section>';
+}
 SCR.home = () => {
   const wk = U.current; const slots = C.slotsForWeek(U, wk);
   const champs = U.titles.filter((t) => t.active && t.kind === 'title').map((t) => ({ t, c: ST.champ(t.id) }));
   const recent = ST.list.filter((x) => x.m.result && x.m.result.kind).slice(-5).reverse();
   let nextPle = null; for (let k = wk; k < wk + 60 && !nextPle; k++) { const p = C.slotsForWeek(U, k).find((s) => s.kind === 'ple'); if (p) nextPle = p; }
   const rivs = U.rivalries.filter((r) => r.stage !== 'Zakończona'); const top5 = C.ranking(U, ST, {}).slice(0, 5);
-  const streaks = Object.entries(ST.rec).filter(([id, r]) => r.streak && r.streak[0] === 'W' && sup(id)).sort((a, b) => parseInt(b[1].streak.slice(1)) - parseInt(a[1].streak.slice(1))).slice(0, 5);
-  return shell(esc(U.name), '<section class="weekbar"><button class="ib" data-a="week" data-x="-1">‹</button><div><div class="wk">' + C.weekLabel(wk) + '</div><div class="muted small">Bieżący tydzień</div></div><button class="ib" data-a="week" data-x="1">›</button></section>' +
+  return shell(esc(U.name), heroCard(wk) +
     '<div class="pad">' +
+    '<h3 class="sec gold"><span class="ico">♛</span>Aktualni mistrzowie <button class="seeall" data-a="nav" data-x="' + base() + '/titles">Zobacz wszystkie ›</button></h3><div class="crow">' + champs.map(({ t, c }) => champCard(t, c)).join('') + '</div>' +
+    '<section class="glass top5"><h3 class="sec gold"><span class="ico">🏆</span>Top 5 ranking <button class="seeall" data-a="nav" data-x="' + base() + '/rank">Pełny ranking ›</button></h3><div class="muted small sub5">Ranking – najwięcej wygranych</div>' +
+    (top5.length ? top5.map((x) => '<button class="t5row" data-a="nav" data-x="' + base() + '/s/' + x.id + '">' + medal(x.rank) + '<span class="nmw"><b>' + esc(x.s.name) + '</b><small>' + x.w + '-' + x.l + '-' + x.d + '</small></span>' + streakChip(x.streak) + '</button>').join('') : '<div class="empty">Ranking pojawi się po pierwszych walkach z wynikiem.<button class="btn primary" data-a="openSlot" data-x="' + esc((slots[0] || {}).slot || '') + '" data-w="' + wk + '">Wpisz pierwszą walkę</button></div>') + '</section>' +
+    '<section class="weekbar glass"><button class="ib" data-a="week" data-x="-1" aria-label="Poprzedni tydzień">‹</button><div><div class="wk">' + C.weekLabel(wk) + '</div><div class="muted small">Bieżący tydzień</div></div><button class="ib" data-a="week" data-x="1" aria-label="Następny tydzień">›</button></section>' +
     '<h3 class="sec">Gale w tym tygodniu</h3>' + (slots.length ? slots.map(slotCard).join('') : '<div class="empty">Brak gal w tym tygodniu.</div>') +
-    '<button class="btn big primary" data-a="week" data-x="1">Następny tydzień ›</button>' +
+    '<button class="btn big" data-a="week" data-x="1">Następny tydzień ›</button>' +
     (nextPle ? '<h3 class="sec">Najbliższa PLE</h3><button class="card ple" data-a="openSlot" data-x="' + esc(nextPle.slot) + '" data-w="' + nextPle.week + '"><div class="h2">' + esc(nextPle.name) + '</div><div class="muted">' + C.weekLabel(nextPle.week) + (nextPle.week > wk ? ' · za ' + (nextPle.week - wk) + ' tyg.' : ' · w tym tygodniu') + '</div></button>' : '') +
-    '<h3 class="sec">Mistrzowie</h3><div class="grid2">' + champs.map(({ t, c }) => '<button class="mini" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="lbl">' + esc(t.name) + '</div><div class="val">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni · ' + c.defenses + ' obr.</div>' : '') + '</button>').join('') + '</div>' +
-    (rivs.length ? '<h3 class="sec">Aktywne rywalizacje</h3>' + rivs.slice(0, 4).map(rivCard).join('') : '') +
-    (top5.length ? '<h3 class="sec">Ranking – najwięcej wygranych</h3><div class="card list">' + top5.map(rankRow).join('') + '</div><button class="btn" data-a="nav" data-x="' + base() + '/rank">Pełny ranking ›</button>' : '') +
-    (streaks.length ? '<h3 class="sec">Serie zwycięstw</h3><div class="card list">' + streaks.map(([id, r]) => '<button class="row" data-a="nav" data-x="' + base() + '/s/' + id + '"><span>' + esc(nm(id)) + '</span><b class="hot">' + r.streak + '</b></button>').join('') + '</div>' : '') +
+    '<h3 class="sec">Aktywne rywalizacje</h3>' + (rivs.length ? rivs.slice(0, 4).map(rivCard).join('') : '<div class="empty">Brak aktywnych rywalizacji.<button class="btn" data-a="editRiv" data-x="">+ Nowa rywalizacja</button></div>') +
     (recent.length ? '<h3 class="sec">Ostatnie wyniki</h3><div class="card list">' + recent.map((x) => '<button class="row col" data-a="nav" data-x="' + base() + '/show/' + x.show.id + '"><div class="ml">' + matchLine(x.m) + '</div><div class="muted small">' + esc(x.show.name) + ' · ' + matchMeta(x.m) + '</div></button>').join('') + '</div>' : '') +
-    '</div>', { tab: 'home', sub: 'Pulpit' });
+    '</div>', { tab: 'home', sub: 'Pulpit', cls: 'homescr' });
 };
 function slotCard(s) {
   const n = (s.matches || []).length; const done = (s.matches || []).filter((m) => m.result && m.result.kind).length;
@@ -164,7 +190,7 @@ SCR.sup = (p) => {
 
 SCR.titles = () => {
   const groups = [...U.brands.map((b) => ({ b, ts: U.titles.filter((t) => t.brandId === b.id && t.kind === 'title') })), { b: null, ts: U.titles.filter((t) => !t.brandId && t.kind === 'title') }];
-  const titleRow = (t) => { const c = ST.champ(t.id); return '<button class="card tcard ' + (t.active ? '' : 'inactive') + '" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="lbl">' + esc(t.name) + (t.type === 'tag' ? ' <span class="tag">TAG</span>' : '') + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni (' + c.weeks + ' tyg.) · ' + c.defenses + ' obron · panowań: ' + (ST.reigns[t.id] || []).length + '</div>' : '') + '</button>'; };
+  const titleRow = (t) => { const c = ST.champ(t.id); return '<button class="card tcard ' + (t.active ? '' : 'inactive') + '" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><img class="tbelt" src="' + BELT + '" alt="" loading="lazy"><div class="lbl">' + esc(t.name) + (t.type === 'tag' ? ' <span class="tag">TAG</span>' : '') + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni (' + c.weeks + ' tyg.) · ' + c.defenses + ' obron · panowań: ' + (ST.reigns[t.id] || []).length + '</div>' : '') + '</button>'; };
   const html = '<div class="pad">' + groups.filter((g) => g.ts.length).map((g) => '<h3 class="sec" style="color:' + (g.b ? g.b.color : '#aaa') + '">' + esc(g.b ? g.b.name : 'Bez brandu') + '</h3>' + g.ts.map(titleRow).join('')).join('') +
     '<h3 class="sec mitb">Money in the Bank</h3>' + U.titles.filter((t) => t.kind === 'mitb').map((t) => { const c = ST.champ(t.id); return '<button class="card tcard mitbc" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="lbl">💼 ' + esc(t.name) + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Brak posiadacza</span>') + '</div>' + (c ? '<div class="muted small">Trzyma od ' + c.days + ' dni</div>' : '') + '</button>'; }).join('') +
     '<button class="btn ghost" data-a="editTitle" data-x="">+ Nowy pas / walizka</button></div>';
@@ -173,7 +199,7 @@ SCR.titles = () => {
 SCR.title = (p) => {
   const t = title(p[0]); if (!t) return SCR.titles(); const rs = (ST.reigns[t.id] || []).slice().reverse(); const c = ST.champ(t.id);
   const lost = (r) => !r.lostAt ? '' : r.lostAt.vacated ? 'zwakowany' : r.lostAt.cashIn ? 'cash-in' : 'stracony w walce';
-  const html = '<div class="showhead" style="--c:' + bcolor([t.brandId]) + '"><div class="lbl">' + (t.kind === 'mitb' ? '💼 Walizka' : '🏆 ' + (t.type === 'tag' ? 'Pas tag team' : 'Pas singlowy')) + '</div><div class="h1">' + esc(t.name) + '</div><div class="big">' + (c ? holdersName(c.holders) : 'WAKAT') + '</div>' + (c ? '<div>' + c.days + ' dni · ' + c.weeks + ' tyg. · ' + c.defenses + ' obron</div>' : '') + '</div><div class="pad">' +
+  const html = '<div class="showhead thead" style="--c:' + bcolor([t.brandId]) + '">' + (t.kind === 'mitb' ? '' : '<img class="theadbelt" src="' + BELT + '" alt="">') + '<div class="lbl">' + (t.kind === 'mitb' ? '💼 Walizka' : '🏆 ' + (t.type === 'tag' ? 'Pas tag team' : 'Pas singlowy')) + '</div><div class="h1">' + esc(t.name) + '</div><div class="big">' + (c ? holdersName(c.holders) : 'WAKAT') + '</div>' + (c ? '<div>' + c.days + ' dni · ' + c.weeks + ' tyg. · ' + c.defenses + ' obron</div>' : '') + '</div><div class="pad">' +
     '<div class="btnrow"><button class="btn primary" data-a="setChamp" data-x="' + t.id + '">' + (t.kind === 'mitb' ? 'Ustaw posiadacza' : 'Ustaw mistrza / dawne panowanie') + '</button>' + (c ? '<button class="btn ghost" data-a="vacate" data-x="' + t.id + '">Zwakuj</button>' : '') + '</div>' +
     '<h3 class="sec">Historia panowań (' + rs.length + ')</h3>' + (rs.length ? rs.map((r, i) => '<div class="card reign"><div class="rn">#' + (rs.length - i) + '</div><div class="rb"><div class="h3">' + holdersName(r.holders) + '</div><div class="small">' + dayLabel(r.start) + ' → ' + (r.end == null ? '<b class="hot">obecnie</b>' : dayLabel(r.end)) + '</div><div class="small muted">' + r.days + ' dni (' + r.weeks + ' tyg.) · ' + r.defenses + ' obron' + (r.manual ? ' · wpis ręczny' : '') + (r.end != null ? ' · ' + lost(r) : '') + '</div></div><button class="ib sm" data-a="adjDef" data-x="' + t.id + '|' + r.start + '" aria-label="Dodaj obrony">±</button></div>').join('') : '<div class="empty">Brak panowań. Ustaw mistrza albo rozegraj walkę o pas.</div>') +
     (U.titleEvents.filter((e) => e.titleId === t.id).length ? '<h3 class="sec">Wpisy ręczne</h3><div class="card list">' + U.titleEvents.filter((e) => e.titleId === t.id).map((e) => '<div class="row"><span class="small">' + (e.kind === 'set' ? 'Mistrz: ' + holdersName(e.holders) : e.kind === 'vacate' ? 'Zwakowanie' : 'Obrony ' + (e.count > 0 ? '+' : '') + e.count) + ' · ' + dayLabel(C.dayNum(e.week, e.dow)) + '</span><button class="ib sm" data-a="delTE" data-x="' + e.id + '">🗑</button></div>').join('') + '</div>' : '') +
@@ -196,10 +222,10 @@ SCR.rank = () => {
   const fb = (k, v, l) => '<button class="pill ' + (f[k] === v ? 'on' : '') + '" data-a="rkf" data-x="' + k + '|' + v + '">' + l + '</button>';
   const html = '<div class="sticky pad"><div class="pills">' + fb('brand', 'all', 'Wszyscy') + U.brands.map((b) => fb('brand', b.id, esc(b.name))).join('') + fb('brand', 'fa', 'Bez brandu') + '</div>' +
     '<div class="pills wrap">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + ' ' + fb('sort', 'w', 'Wg wygranych') + fb('sort', 'pct', 'Wg skuteczności %') + '</div></div>' +
-    '<div class="pad"><div class="rkhead"><span>#</span><span class="nmw">Zawodnik</span><span class="rkc">W-L-D</span><span class="rkc">%</span><span class="rks">Seria</span></div>' +
+    '<div class="pad"><div class="rkhead"><span>#</span><span class="nmw">Zawodnik</span><span class="rkc">W-P-R</span><span class="rkc">%</span><span class="rks">Seria</span></div>' +
     (rows.length ? '<div class="card list">' + rows.map(rankRow).join('') + '</div>' : '<div class="empty">Ranking jest pusty – zapisz pierwsze walki z wynikiem, a statystyki pojawią się tutaj.</div>') +
     '<label class="chk"><input type="checkbox" data-a-change="rkAll" ' + (f.all ? 'checked' : '') + '> Pokaż też zawodników bez walk</label>' +
-    '<p class="muted small">W-L-D = wygrane-porażki-remisy (singiel i tag razem). No contest nie liczy się. Remis przerywa serię. Ranking przelicza się sam po edycji lub usunięciu walki.</p></div>';
+    '<p class="muted small">W-P-R = wygrane-porażki-remisy; seria: W = wygrane z rzędu, P = porażki z rzędu (singiel i tag razem). No contest nie liczy się. Remis przerywa serię. Ranking przelicza się sam po edycji lub usunięciu walki.</p></div>';
   return shell('Ranking', html, { tab: 'rank' });
 };
 
@@ -221,8 +247,10 @@ SCR.rivd = (p) => {
 SCR.settings = () => {
   const html = '<div class="pad"><h3 class="sec">Uniwersum</h3><label class="fl">Nazwa<input data-bind="u:name" value="' + esc(U.name) + '"></label>' +
     '<div class="card"><div class="h3">Bieżąca data</div><div>' + C.weekLabel(U.current) + '</div><div class="btnrow"><button class="btn" data-a="week" data-x="-1">‹ Tydzień</button><button class="btn" data-a="week" data-x="1">Tydzień ›</button></div></div>' +
-    '<h3 class="sec">Kopia zapasowa</h3><div class="card"><p class="small">Dane są tylko na tym urządzeniu (magazyn: <b>' + DBS.mode + '</b>). Plik JSON to Twoja bezpieczna kopia – rób go często. Ten sam plik przenosi dane między telefonem a komputerem.</p>' +
+    '<h3 class="sec">Kopia zapasowa</h3><div class="card"><p class="small">Kopie automatyczne (niżej) chronią przed pomyłką, ale są w tym samym telefonie. <b>Plik kopii</b> (JSON) to bezpieczna kopia poza aplikacją – zapisz go czasem, a zwłaszcza przed zmianą telefonu. Ten sam plik przenosi dane między telefonem a komputerem (Importuj kopię).</p>' +
     '<button class="btn big primary" data-a="exportU">Eksportuj to uniwersum (JSON)</button>' + (isNative() ? '<button class="btn big" data-a="shareU">Wyślij kopię (Udostępnij)</button>' : '') + '<button class="btn big" data-a="exportAll">Eksportuj wszystkie uniwersa</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button></div>' +
+    '<h3 class="sec">Kopie automatyczne</h3><div class="card" id="bkbox"><p class="small muted">Wczytywanie…</p></div>' +
+    '<h3 class="sec">Pomoc</h3><button class="btn" data-a="help">❔ Pomoc i najczęstsze pytania</button><button class="btn ghost" data-a="search">⌕ Szukaj w uniwersum</button>' +
     '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><p class="small muted">Dotknij brandu, aby zmienić nazwę, dzień i kolor, wyłączyć gale tygodniowe albo go usunąć.</p><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
     '<h3 class="sec">Premium Live Events</h3><div class="card list">' + U.ples.slice().sort((a, b) => a.month * 10 + a.week - (b.month * 10 + b.week)).map((p) => '<button class="row" data-a="editPle" data-x="' + p.id + '"><span>' + esc(p.name) + '</span><span class="muted small">' + C.MONTHS[p.month] + ', tydz. ' + p.week + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editPle" data-x="">+ Nowa PLE</button>' +
     '<h3 class="sec">Tag teamy i stajnie</h3><div class="card list">' + U.teams.map((g) => '<button class="row" data-a="editTeam" data-x="' + g.id + '"><span>' + esc(g.name) + '</span><span class="muted small">' + g.memberIds.map(nm).map(esc).join(', ') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editTeam" data-x="">+ Nowy team</button>' +
@@ -244,6 +272,8 @@ async function render() {
   } else { await flush(); if (!pendingGo) U = null; html = SCR.universes(); }
   const app = $('#app'); const sc = $('.scr', app); const y = sc && app.dataset.k === location.hash ? sc.scrollTop : 0;
   app.innerHTML = html; app.dataset.k = location.hash; const nsc = $('.scr', app); if (nsc) nsc.scrollTop = y;
+  if ($('#bkbox') && U) fillBackups();
+  if (view.autoAdd && U && location.hash.includes('/show/' + view.autoAdd)) { const id = view.autoAdd; view.autoAdd = null; A.addMatch(id); }
 }
 window.addEventListener('hashchange', () => { view.ptab = null; render(); });
 
@@ -371,7 +401,7 @@ function matchEditor(show, m0) {
     if (h && !d.sides.some((s) => s.ids.includes(h))) d.sides.push({ ids: [h], cash: true });
     autoRiv(); drawSheet();
   };
-  A.mSave = () => {
+  A.mSave = () => { haptic();
     d.sides = d.sides.filter((s, i) => s.ids.length || i < 2);
     if (d.sides.filter((s) => s.ids.length).length < 1) { toast('Wybierz zawodników'); return; }
     if (d.result && d.result.kind === 'win' && !d.sides[d.result.side]) d.result = { kind: null };
@@ -379,7 +409,7 @@ function matchEditor(show, m0) {
     if (isNew) show.matches.push(d); else show.matches[show.matches.findIndex((x) => x.id === d.id)] = d;
     changed(); closeSheet(); render(); toast('Zapisano walkę');
   };
-  A.mDel = () => { if (!confirm('Usunąć tę walkę? Statystyki zostaną przeliczone.')) return; show.matches = show.matches.filter((x) => x.id !== d.id); changed(); closeSheet(); render(); };
+  A.mDel = () => { withUndo('Usunięto walkę', () => { show.matches = show.matches.filter((x) => x.id !== d.id); }); closeSheet(); render(); };
   autoRiv();
   openSheet(fn);
 }
@@ -396,7 +426,7 @@ function form(title, fields, obj, onSave, onDelete) {
   }).join(''), '<button class="btn big primary" data-a="fSave">Zapisz</button>' + (onDelete ? '<button class="btn ghost danger" data-a="fDel">Usuń</button>' : '')));
   sheet.draft = d;
   A.fSave = () => { document.querySelectorAll('#sheet [data-f]').forEach((el) => { d[el.dataset.f] = el.value; }); const err = onSave(d); if (err) { toast(err); return; } changed(); closeSheet(); render(); };
-  A.fDel = () => { if (!confirm('Na pewno usunąć?')) return; onDelete(); changed(); closeSheet(); render(); };
+  A.fDel = () => { withUndo('Usunięto', () => onDelete()); closeSheet(); render(); };
 }
 const brandOpts = (none = 'Bez brandu (wolny zawodnik)') => [['', none], ...U.brands.map((b) => [b.id, b.name])];
 const weekFields = (d) => { const x = C.fromKey(d.week); d._y = x.y; d._m = x.m; d._w = x.w; return [
@@ -411,11 +441,11 @@ Object.assign(A, {
   }),
   week: (x) => { U.current = Math.max(0, U.current + +x); changed(); render(); },
   setWeek: (k) => { U.current = +k; changed(); render(); toast('Bieżący tydzień: ' + C.weekLabel(+k)); },
-  openSlot: (slot, el) => { const s = C.slotsForWeek(U, +el.dataset.w).find((x) => x.slot === slot); const show = C.materialize(U, s); if (!show.created) show.created = Date.now(); changed(); go(base() + '/show/' + show.id); },
+  openSlot: (slot, el) => { const s = C.slotsForWeek(U, +el.dataset.w).find((x) => x.slot === slot); const show = C.materialize(U, s); if (!show.created) show.created = Date.now(); if (el.dataset.new && !show.matches.length) view.autoAdd = show.id; changed(); go(base() + '/show/' + show.id); },
   newSpecial: (wk) => form('Gala specjalna', [{ k: 'name', label: 'Nazwa', ph: 'np. Tribute to the Troops' }, { k: 'brandId', label: 'Brand', type: 'select', opts: brandOpts('Wszystkie brandy') }, ...weekFields({ week: +wk })], { name: '', brandId: '', week: +wk, dow: 5 }, (d) => {
     if (!d.name) return 'Podaj nazwę'; const week = C.weekKey(+d._y || 1, +d._m, +d._w); const s = { id: C.uid('e'), slot: 'c:' + C.uid(''), kind: 'special', name: d.name, brandIds: d.brandId ? [d.brandId] : U.brands.map((b) => b.id), week, dow: +d.dow, matches: [], notes: '', created: Date.now() }; U.shows.push(s); goAfter(base() + '/show/' + s.id);
   }),
-  delShow: (id) => { if (!confirm('Usunąć galę z wszystkimi walkami?')) return; U.shows = U.shows.filter((s) => s.id !== id); changed(); history.back(); },
+  delShow: (id) => { withUndo('Usunięto galę', () => { U.shows = U.shows.filter((s) => s.id !== id); }); history.back(); },
   addMatch: (sid) => matchEditor(U.shows.find((s) => s.id === sid), null),
   editMatch: (x) => { const [sid, mid] = x.split('|'); const s = U.shows.find((q) => q.id === sid); matchEditor(s, s.matches.find((m) => m.id === mid)); },
   quickWin: (x) => { const [sid, mid, j] = x.split('|'); const s = U.shows.find((q) => q.id === sid); const m = s.matches.find((q) => q.id === mid); if (!m.sides[+j].ids.length) return; m.result = m.result && m.result.kind === 'win' && m.result.side === +j ? { kind: null } : { kind: 'win', side: +j }; changed(); render(); if (navigator.vibrate) navigator.vibrate(15); },
@@ -443,9 +473,9 @@ Object.assign(A, {
     const upd = () => { const el = $('#schold'); if (el) el.innerHTML = d.holders.length ? d.holders.map(nm).map(esc).join(' & ') : '<span class="muted">nikt nie wybrany</span>'; }; setTimeout(upd, 0);
     A.scPick = () => { document.querySelectorAll('#sheet [data-f]').forEach((el) => { d[el.dataset.f] = el.value; }); sheet.draft = d; picker({ title: 'Wybierz', multi: t.type === 'tag' ? true : false, filterBrands: t.brandId ? [t.brandId] : null, selected: d.holders, onPick: (ids) => { d.holders = ids; setTimeout(() => { document.querySelectorAll('#sheet [data-f]').forEach((el) => { if (d[el.dataset.f] != null) el.value = d[el.dataset.f]; }); upd(); }, 10); } }); };
   },
-  vacate: (tid) => { if (!confirm('Zwakować pas w bieżącym tygodniu?')) return; U.titleEvents.push({ id: C.uid('te'), titleId: tid, kind: 'vacate', week: U.current, dow: 6, seq: U.titleEvents.length }); changed(); render(); },
+  vacate: (tid) => { const snap = JSON.stringify(U); U.titleEvents.push({ id: C.uid('te'), titleId: tid, kind: 'vacate', week: U.current, dow: 6, seq: U.titleEvents.length }); changed(); render(); snack('Pas zwakowany', snap); },
   adjDef: (x) => { const [tid, start] = x.split('|'); const n = prompt('Ile obron dodać do tego panowania? (liczba ujemna odejmuje)', '1'); if (n === null || isNaN(+n)) return; const day = +start; U.titleEvents.push({ id: C.uid('te'), titleId: tid, kind: 'adjust', count: +n, week: Math.floor(day / 7), dow: day % 7, seq: 999 + U.titleEvents.length }); changed(); render(); },
-  delTE: (id) => { if (!confirm('Usunąć ten wpis?')) return; U.titleEvents = U.titleEvents.filter((e) => e.id !== id); changed(); render(); },
+  delTE: (id) => { withUndo('Usunięto wpis', () => { U.titleEvents = U.titleEvents.filter((e) => e.id !== id); }); render(); },
   editRiv: (id) => { const r = id ? U.rivalries.find((x) => x.id === id) : { name: '', brandId: U.brands[0] && U.brands[0].id, stage: 'Budowanie', sides: [[], []], log: [], week: U.current };
     const d = { ...r, sides: r.sides.map((s) => s.slice()) };
     const sidesHtml = () => '<div class="lbl">Strony (dowolna liczba)</div>' + d.sides.map((s, i) => '<div class="sideed"><button class="sname" data-a="rPick" data-x="' + i + '">' + (s.length ? s.map(nm).map(esc).join(' & ') : '<span class="muted">dotknij, by wybrać</span>') + '</button>' + (d.sides.length > 2 ? '<button class="ib sm" data-a="rDel" data-x="' + i + '">✕</button>' : '') + '</div>').join('') + '<button class="btn" data-a="rAdd">+ Strona</button>';
@@ -498,7 +528,39 @@ async function importText(text) {
   }
   await saveIndex(); toast('Zaimportowano: ' + n); if (arr.length === 1) go('#/u/' + arr[0].id + '/home'); else render();
 }
-window.__test = { D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+async function fillBackups() { const el = $('#bkbox'); const list = (await backups(U.id)).slice().reverse(); if (!el) return;
+  const when = (t) => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  el.innerHTML = '<div class="h3">Ostatnia kopia: ' + (list.length ? when(list[0].at) : 'jeszcze brak') + '</div><p class="small muted">Aplikacja zapisuje kopię co ok. 20 minut pracy i trzyma ' + BK_N + ' ostatnich. Przywrócenie można cofnąć.</p>' +
+    (list.length ? '<div class="list">' + list.map((b) => '<div class="row"><span>' + when(b.at) + ' <span class="muted small">· ' + (b.n || 0) + ' walk</span></span><button class="btn sm" data-a="bkRestore" data-x="' + b.at + '">Przywróć</button></div>').join('') + '</div>' : '') +
+    '<button class="btn ghost" data-a="bkNow">Zrób kopię teraz</button>'; }
+Object.assign(A, {
+  bkNow: async () => { await flush(); await autoBackup(U, true); toast('Kopia zapisana'); fillBackups(); },
+  bkRestore: async (at) => { const b = (await backups(U.id)).find((x) => String(x.at) === String(at)); if (!b) return; const snap = JSON.stringify(U); U = C.migrate(JSON.parse(b.data)); changed(); render(); snack('Przywrócono kopię', snap); },
+  quickU: () => { const u = C.newUniverse({ name: 'Moje Universe', seed: true, startMonth: 4 }); const nxt = u.brands.find((b) => /nxt/i.test(b.name)); if (nxt) C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: null }); U = u; recalc(); dirty = true; flush(); haptic(); go('#/u/' + u.id + '/home'); setTimeout(() => toast('Gotowe! Dotknij „Wpisz wyniki”, gdy rozegrasz galę'), 400); },
+  help: () => openSheet(() => sh('Pomoc', HELP.map(([q, a]) => '<details class="faq"><summary>' + q + '</summary><p>' + a + '</p></details>').join(''))),
+  search: () => { const st = { q: '' }; openSheet(() => sh('Szukaj', '<input id="gq" class="search" type="search" placeholder="Zawodnik, pas, rywalizacja, gala…" value="' + esc(st.q) + '"><div id="gres">' + searchHtml(st.q) + '</div>')); setTimeout(() => { const i = $('#gq'); if (i) { i.focus(); i.oninput = () => { st.q = i.value; $('#gres').innerHTML = searchHtml(i.value); }; } }, 30); },
+  gsGo: (h) => { goAfter(h); closeSheet(); }
+});
+const HELP = [
+  ['Od czego zacząć?', 'Utwórz uniwersum (najprościej „Szybki start”). Na Pulpicie zobaczysz najbliższą galę – po rozegraniu jej w grze dotknij <b>Wpisz wyniki</b> i dodaj walki.'],
+  ['Jak wpisać walkę?', 'Otwórz galę → „+ Dodaj walkę” → wybierz zawodników po obu stronach → dotknij „Wygrał?” przy zwycięzcy → Zapisz. Jeśli walka była o pas, zaznacz go w „Stawka”.'],
+  ['Skąd biorą się mistrzowie?', 'Z walk o pas: wygrany pretendent zostaje nowym mistrzem automatycznie. Mistrza z przeszłości ustawisz w zakładce Pasy → wybierz pas → „Ustaw mistrza”.'],
+  ['Co znaczą W, P, R i serie?', 'W = wygrana, P = porażka, R = remis. Zielony chip W3 to trzy wygrane z rzędu, czerwony P2 – dwie porażki z rzędu.'],
+  ['Pomyliłem się – jak cofnąć?', 'Po usunięciu walki, gali lub wpisu na dole pojawia się przycisk <b>Cofnij</b> (przez kilka sekund). Starsze stany przywrócisz z kopii automatycznych w Ustawieniach.'],
+  ['Czy moje dane są bezpieczne?', 'Dane są tylko w tym telefonie/komputerze. Aplikacja sama robi kopie automatyczne. Przed zmianą telefonu zapisz plik kopii (Ustawienia → Eksportuj) i wczytaj go na nowym urządzeniu (Importuj kopię).'],
+  ['Jak przenieść roster między brandami?', 'Roster → zaznacz zawodników (☑) albo użyj „Draft rosterów”, gdzie przesuwasz karty zawodników na brandy jak w Tinderze.'],
+  ['Nie chcę NXT / chcę nowy brand', 'Ustawienia → Brandy → dotknij brandu → Usuń (zawodnicy i pasy zostaną przeniesione, historia gal zostaje). Nowy brand: „+ Nowy brand / gala”.'],
+  ['Jak zaktualizować aplikację?', 'Aplikacja sama sprawdza aktualizacje raz dziennie. Możesz też: Ustawienia → Sprawdź aktualizacje. Aktualizacja nie kasuje danych.'],
+  ['Czy aplikacja łączy się z grą?', 'Nie – wszystko wpisujesz ręcznie na podstawie gry. To fanowski projekt, niezwiązany z WWE ani 2K.']];
+function searchHtml(q) { q = (q || '').trim().toLowerCase(); if (q.length < 2) return '<p class="muted small">Wpisz co najmniej 2 litery.</p>'; const out = []; const B = base();
+  const add = (grp, items) => { if (items.length) out.push('<div class="lbl">' + grp + '</div><div class="card list">' + items.slice(0, 8).join('') + '</div>'); };
+  const row = (h, t, sub) => '<button class="row" data-a="gsGo" data-x="' + h + '"><span>' + t + '</span><span class="muted small">' + sub + '</span></button>';
+  add('Zawodnicy', U.superstars.filter((x) => x.name.toLowerCase().includes(q)).map((x) => row(B + '/s/' + x.id, esc(x.name), esc((brand(x.brandId) || { name: 'wolny agent' }).name))));
+  add('Pasy', U.titles.filter((x) => x.name.toLowerCase().includes(q)).map((x) => { const c = ST.champ(x.id); return row(B + '/t/' + x.id, esc(x.name), c ? c.holders.map(nm).map(esc).join(' & ') : 'wakat'); }));
+  add('Rywalizacje', U.rivalries.filter((x) => x.name.toLowerCase().includes(q) || x.sides.flat().some((id) => nm(id).toLowerCase().includes(q))).map((x) => row(B + '/r/' + x.id, esc(x.name), esc(x.stage))));
+  add('Gale', U.shows.filter((x) => x.matches.length && x.name.toLowerCase().includes(q)).sort((a, b) => b.week - a.week).map((x) => row(B + '/show/' + x.id, esc(x.name), C.weekLabel(x.week))));
+  return out.join('') || '<div class="empty">Nic nie znaleziono.</div>'; }
+window.__test = { C, perf: async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 30)); const t = performance.now(); await render(); return performance.now() - t; }, autoBackup: (f) => autoBackup(U, f), backups: () => backups(U.id), searchHtml, D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
 
 
 // ---------- brand deletion ----------
@@ -606,7 +668,7 @@ Object.assign(A, {
 let dbusy = false; let drag = null;
 const dzEl = (bid) => document.querySelector('.dz[data-bid="' + bid + '"]');
 function hotZone(bid) { document.querySelectorAll('.dz.hot').forEach((z) => { if (!bid || z.dataset.bid !== bid) z.classList.remove('hot'); }); if (bid) { const z = dzEl(bid); if (z) z.classList.add('hot'); } }
-function flingCard(bid) {
+function flingCard(bid) { haptic();
   const d = U && U.draft; const card = $('#dcard'); if (!d || !card || dbusy || !d.targets.includes(bid)) return; dbusy = true;
   const dir = D.zoneOf(d.targets, bid) || 'up'; const v = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir]; const W = window.innerWidth, H = window.innerHeight;
   const cur = drag ? { x: drag.dx, y: drag.dy } : { x: 0, y: 0 };

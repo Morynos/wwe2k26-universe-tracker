@@ -1,6 +1,29 @@
 # 2K26 Universe Tracker
 
-Prywatna aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyniki, pasy z historią panowań, rywalizacje i statystyki. Działa **offline**, bez konta i bez internetu. Nie zawiera żadnych zdjęć ani logo.
+Aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyniki, pasy z historią panowań, rywalizacje, rankingi i draft rosterów. Działa **offline**, bez konta. Android (APK) i Windows (plik HTML). Projekt fanowski, niezwiązany z WWE ani 2K.
+
+<p>
+<img src="screenshots/v1/02_pulpit.png" width="200"> <img src="screenshots/v1/03_pasy.png" width="200"> <img src="screenshots/v1/04_ranking.png" width="200">
+<img src="screenshots/v1/01_powitanie.png" width="200"> <img src="screenshots/v1/08_gala.png" width="200"> <img src="screenshots/v1/11_kopie.png" width="200">
+</p>
+
+## Jak zacząć
+1. **Android**: pobierz `wwe2k26-tracker-android.apk` z [najnowszego wydania](https://github.com/Morynos/wwe2k26-universe-tracker/releases/latest) i otwórz plik (zezwól na instalację z tego źródła). Starsze wersje (0.2+) zaktualizują się same – dane zostają.
+   **Windows**: pobierz `wwe2k26-tracker-windows.zip`, rozpakuj i otwórz `index.html` w Chrome lub Edge.
+2. Na ekranie powitalnym dotknij **⚡ Szybki start: RAW + SmackDown** – dostajesz gotowy roster WWE 2K26 i kalendarz. (Albo „+ Nowe uniwersum” – własne ustawienia, np. z NXT lub puste.)
+3. Rozegraj galę w grze, potem na **Pulpicie** dotknij **WPISZ WYNIKI** → wybierz zawodników → zaznacz zwycięzcę → **Zapisz walkę**.
+4. Pasy, serie (W = wygrana, P = porażka), ranking i historia liczą się same. Po tygodniu dotknij **Następny tydzień**.
+5. Pomyłka? Po usunięciu pojawia się **Cofnij**. Ustawienia → **Kopie automatyczne** przywracają starszy stan jednym dotknięciem. Przed zmianą telefonu zrób **Eksport** (plik JSON) i wczytaj go przez **Importuj kopię**.
+6. Ikona **⌕** w nagłówku szuka zawodników, pasów, rywalizacji i gal. **Pomoc** (Ustawienia) odpowiada na najczęstsze pytania.
+
+## Nowości w v1.0
+- Nowy wygląd „transmisji sportowej”: tło areny, szklane karty ze złotymi ramkami, karty mistrzów w kolorach brandów z grafiką pasa, TOP 5 z medalami i seriami W/P, świecąca dolna nawigacja z ikonami, nowa ikona aplikacji i ekran startowy.
+- Powitanie + **Szybki start: RAW + SmackDown**; Pulpit „co dalej” z kartą **NASTĘPNA GALA** i przyciskiem **WPISZ WYNIKI** (od razu otwiera nową walkę).
+- **Cofnij** zamiast systemowych okienek (usuwanie walki, gali, wpisów, zwakowanie pasa).
+- **Wyszukiwarka** globalna, sekcja **Pomoc** (FAQ po polsku).
+- **Kopie automatyczne** (5 ostatnich, „Ostatnia kopia: …”, przywracanie jednym dotknięciem), automatyczne odzyskiwanie uszkodzonego zapisu, obsługa braku miejsca.
+- Wibracje (Android) przy zapisie walki i przesunięciu karty w drafcie, ekran ładowania, większe pola dotyku.
+- Wydajność: 5 lat gry (~2900 walk) – każdy ekran renderuje się < 100 ms przy 4× spowolnionym CPU.
 
 ## Nowości w v0.4
 - **Partnerzy na karcie draftu**: karta pokazuje partnerów z tag teamu / stajni i gdzie każdy jest: „→ RAW · w tym drafcie” (w kolorze brandu), „jeszcze w kolejce” albo obecny brand z dopiskiem „poza pulą”.
