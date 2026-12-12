@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../src/core/core.js';
+import * as UP from '../src/core/update.js';
 
 function mk() {
   const u = C.newUniverse({ name: 'T', seed: true, startMonth: 4 });
@@ -78,4 +79,66 @@ test('rivalry matches derived from sides; import validation', () => {
   assert.equal(C.rivalryMatches(C.compute(u), riv).length, 2);
   assert.throws(() => C.validateImport({ foo: 1 }));
   assert.equal(C.validateImport({ universes: [u] }).length, 1);
+});
+
+test('explicit rivalryId links a match; "" excludes; null stays automatic', () => {
+  const { u, s, show } = mk(); const a = s('CM Punk'), b = s('Seth Rollins'), c = s('Sheamus'), d = s('Otis');
+  const riv = { id: 'r1', name: 'X', stage: 'Budowanie', sides: [[a], [b]], log: [] }; const riv2 = { id: 'r2', name: 'Y', stage: 'Budowanie', sides: [[c], [d]], log: [] };
+  u.rivalries.push(riv, riv2);
+  const sh = show(u.current);
+  const m1 = M(a, b, 0); const m2 = M(a, b, 1, { rivalryId: '' }); const m3 = M(a, d, 0, { rivalryId: 'r1' }); const m4 = M(a, b, 0, { rivalryId: 'r2' });
+  sh.matches.push(m1, m2, m3, m4);
+  const st = C.compute(u);
+  assert.deepEqual(C.rivalryMatches(st, riv).map((x) => x.m.id), [m1.id, m3.id]); // auto + explicit; '' excluded; r2 one excluded
+  assert.deepEqual(C.rivalryMatches(st, riv2).map((x) => x.m.id), [m4.id]);
+});
+test('suggestRivalries: active rivalries of the chosen wrestlers, best first; ended ones skipped', () => {
+  const { u, s } = mk(); const a = s('CM Punk'), b = s('Seth Rollins'), c = s('Roman Reigns');
+  u.rivalries.push({ id: 'r1', name: 'AB', stage: 'Aktywna', sides: [[a], [b]], log: [] }, { id: 'r2', name: 'ABC', stage: 'Kulminacja', sides: [[a], [b], [c]], log: [] }, { id: 'r3', name: 'old', stage: 'Zakończona', sides: [[a], [b]], log: [] });
+  const sides = [{ ids: [a] }, { ids: [b] }];
+  assert.deepEqual(C.suggestRivalries(u, sides).map((r) => r.id).sort(), ['r1', 'r2']);
+  assert.deepEqual(C.suggestRivalries(u, [{ ids: [a] }, { ids: [s('Sheamus')] }]), []);
+  assert.deepEqual(C.suggestRivalries(u, [{ ids: [a, b] }, { ids: [s('Sheamus')] }]), []); // both in one side -> not a feud match
+  assert.equal(C.suggestRivalries(u, [{ ids: [a] }, { ids: [b] }, { ids: [c] }])[0].id, 'r2');
+});
+test('ranking: sort by wins / win%, brand + gender filters, ranks, no-match exclusion', () => {
+  const { u, s, show } = mk(); const a = s('CM Punk'), b = s('Gunther'), c = s('Seth Rollins'), f1 = s('Rhea Ripley'), f2 = s('Bayley');
+  const sh = show(u.current);
+  sh.matches.push(M(a, b, 0), M(a, c, 0), M(a, b, 0), M(b, c, 0), M(c, a, 1), M(f1, f2, 0));
+  const st = C.compute(u);
+  let r = C.ranking(u, st, {});
+  assert.equal(r[0].id, a); assert.equal(r[0].w, 4); assert.equal(r[0].rank, 1); assert.ok(r.every((x, i) => x.rank === i + 1));
+  assert.ok(!r.find((x) => x.id === s('Sheamus')), 'wrestlers without matches are hidden');
+  assert.ok(C.ranking(u, st, { all: true }).length > 250);
+  assert.deepEqual(C.ranking(u, st, { gender: 'f' }).map((x) => x.id), [f1, f2]);
+  assert.ok(C.ranking(u, st, { gender: 'm' }).every((x) => x.s.gender === 'm'));
+  const bp = C.ranking(u, st, { sort: 'pct' }); assert.ok(bp.every((x, i) => i === 0 || bp[i - 1].pct >= x.pct));
+  assert.equal(C.ranking(u, st, { brand: 'nope' }).length, 0);
+  assert.equal(C.rankMap(u, st)[a], 1);
+  // editing a result re-ranks
+  sh.matches[0].result = { kind: 'draw' };
+  const r2 = C.ranking(u, C.compute(u), {}); assert.equal(r2[0].id, a); assert.equal(r2[0].w, 3); assert.equal(r2[0].d, 1);
+});
+test('migrate: v0.1 (schema 1) universe is kept intact and gains schema 2', () => {
+  const { u, s, show } = mk(); show(u.current).matches.push(M(s('CM Punk'), s('Gunther'), 0));
+  const old = JSON.parse(JSON.stringify(u)); old.schema = 1; old.shows.forEach((x) => x.matches.forEach((m) => { delete m.rivalryId; }));
+  const before = JSON.stringify(old.superstars) + JSON.stringify(old.titles) + JSON.stringify(old.rivalries);
+  const [m] = C.validateImport({ universes: [old] });
+  assert.equal(m.schema, 2); assert.equal(m.shows[0].matches.length, 1); assert.equal(m.shows[0].matches[0].rivalryId, null);
+  assert.equal(JSON.stringify(m.superstars) + JSON.stringify(m.titles) + JSON.stringify(m.rivalries), before);
+  assert.equal(C.compute(m).rec[m.superstars.find((x) => x.name === 'CM Punk').id].w, 1);
+});
+
+test('updater: version parsing and comparison', () => {
+  assert.deepEqual(UP.parseVersion('v0.2'), [0, 2, 0]); assert.deepEqual(UP.parseVersion('0.2.1'), [0, 2, 1]); assert.deepEqual(UP.parseVersion('V1.10.3-beta'), [1, 10, 3]); assert.equal(UP.parseVersion('abc'), null); assert.equal(UP.parseVersion(null), null);
+  assert.equal(UP.compareVersions('v0.2', '0.2.0'), 0); assert.equal(UP.compareVersions('v0.3', '0.2.0'), 1); assert.equal(UP.compareVersions('v0.1', '0.2.0'), -1);
+  assert.equal(UP.compareVersions('v0.10', '0.9.0'), 1, 'numeric, not lexical'); assert.equal(UP.compareVersions('1.0.1', '1.0'), 1); assert.equal(UP.compareVersions('v2', '1.9.9'), 1);
+  assert.equal(UP.compareVersions('nope', '0.2.0'), null);
+  assert.ok(UP.isNewer('v0.3', '0.2.0')); assert.ok(!UP.isNewer('v0.2', '0.2.0')); assert.ok(!UP.isNewer('v0.1', '0.2.0')); assert.ok(!UP.isNewer('garbage', '0.2.0'));
+});
+test('updater: release parsing and check throttling', () => {
+  const rel = { tag_name: 'v0.3', name: 'v0.3 – x', body: 'Notatki', html_url: 'https://github.com/x', draft: false, assets: [{ name: 'wwe2k26-tracker-windows.zip', browser_download_url: 'https://z', size: 5 }, { name: 'wwe2k26-tracker-android.apk', browser_download_url: 'https://a', size: 4000000 }] };
+  const p = UP.parseRelease(rel); assert.equal(p.version, '0.3'); assert.equal(p.apkUrl, 'https://a'); assert.equal(p.zipUrl, 'https://z'); assert.equal(p.notes, 'Notatki'); assert.equal(p.apkSize, 4000000);
+  assert.equal(UP.parseRelease({ ...rel, assets: [] }).apkUrl, null); assert.equal(UP.parseRelease({ message: 'Not Found' }), null); assert.equal(UP.parseRelease({ ...rel, draft: true }), null); assert.equal(UP.parseRelease(null), null);
+  const H = 3600000; assert.ok(UP.shouldCheck(0, 5 * H)); assert.ok(!UP.shouldCheck(1000, 1000 + 23 * H)); assert.ok(UP.shouldCheck(1000, 1000 + 24 * H)); assert.ok(UP.shouldCheck(5000, 1000), 'clock went backwards');
 });

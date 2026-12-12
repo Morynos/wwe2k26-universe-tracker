@@ -2,6 +2,13 @@
 
 Prywatna aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyniki, pasy z historią panowań, rywalizacje i statystyki. Działa **offline**, bez konta i bez internetu. Nie zawiera żadnych zdjęć ani logo.
 
+## Nowości w v0.2
+- **Wybór zawodników na telefonie**: dotknij pustej strony („＋ Dodaj zawodnika”), a otworzy się wyszukiwarka zawodników z gali (przełącznik **Ta gala / Wszyscy**). Przy każdym widać miejsce w rankingu i bilans. W walce 1 na 1 wybór zamyka się od razu po dotknięciu zawodnika.
+- **Typ walki z listy** zamiast siatki przycisków (Singles domyślnie, wszystkie 33 typy, z wyszukiwarką).
+- **Rywalizacja przy walce**: lista rywalizacji, automatyczna podpowiedź gdy zawodnicy są w aktywnej rywalizacji, tworzenie nowej od ręki. Walka trafia do historii rywalizacji.
+- **Ranking** (zakładka na dole + top 5 na pulpicie): pozycja, W-L-D, skuteczność %, seria; filtry brand i mężczyźni/kobiety; sortowanie wg wygranych lub skuteczności. Pozycja w rankingu także na profilu zawodnika.
+- **Aktualizacje z poziomu aplikacji** (Android): raz dziennie sprawdza GitHub, a w Ustawieniach jest przycisk „Sprawdź aktualizacje”. Nowa wersja instaluje się na starą i **zachowuje dane**.
+
 ## Co potrafi (v0.1)
 - **Kilka uniwersów** (osobne zapisy). Nowe uniwersum z rosterem WWE 2K26 (Raw / SmackDown / NXT, wolni zawodnicy, legendy) albo puste.
 - **Roster**: dodawanie i edycja (brand, face/heel, płeć, status, dywizja, notatki), filtry, wyszukiwarka, **masowe przenoszenie** między brandami (przycisk ☑ w rosterze).
@@ -17,6 +24,12 @@ Prywatna aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, 
 2. Otwórz pobrany plik. Jeśli telefon zapyta, zezwól przeglądarce / menedżerowi plików na **instalowanie aplikacji z nieznanych źródeł**.
 3. Kliknij **Zainstaluj**. Aplikacja pojawi się jako „2K26 Universe Tracker”.
    (To wersja debug podpisana kluczem testowym – Play Protect może pokazać ostrzeżenie, wybierz „Zainstaluj mimo to”.)
+
+### Aktualizacje (od v0.2)
+- **v0.2 trzeba zainstalować ręcznie jeden raz** (jak wyżej, na wersję v0.1 – dane zostają, bo klucz podpisu jest ten sam). Kolejne wersje aktualizujesz już z aplikacji: po starcie pojawi się okno „Dostępna aktualizacja” albo wejdź w **Ustawienia → Sprawdź aktualizacje** i dotknij **Aktualizuj**.
+- Przy pierwszej aktualizacji Android zapyta, czy zezwolić aplikacji na instalowanie aplikacji z tego źródła – włącz przełącznik, wróć i dotknij „Spróbuj ponownie”.
+- Gdyby coś nie zadziałało, jest przycisk „Pobierz w przeglądarce”.
+- Aplikacja łączy się z internetem **tylko** po to, by zapytać GitHub o najnowsze wydanie (api.github.com). Żadne dane z gry nie są wysyłane.
 
 ## Windows – użycie
 1. Pobierz `wwe2k26-tracker-windows.zip` i rozpakuj (Wyodrębnij wszystko).
@@ -37,9 +50,13 @@ Prywatna aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, 
 Prowadź uniwersum na jednym urządzeniu naraz, inaczej zmiany się rozjadą (import zastępuje całe uniwersum).
 
 ## Dla dewelopera
-- `src/` – kod (czysty JS), `src/core/` – logika statystyk i pasów, `tests/` – testy.
-- `npm run build` → `www/index.html` (jeden plik z wbudowanymi czcionkami).
-- `npm test` – testy logiki (node:test). `npm run e2e` – test w Chromium (playwright-core).
-- Android: `npx cap sync android && cd android && ./gradlew assembleDebug` (JDK 17, Android SDK 34, Capacitor 6).
-- Roster startowy: GamesRadar+ (3.03.2026). Czcionki: Oswald i Barlow (SIL OFL).
-- Aplikacja fanowska do użytku prywatnego, niezwiązana z WWE ani 2K.
+```
+npm install
+npm run build        # www/index.html (jeden plik, czcionki w środku)
+npm test             # testy jednostkowe (node:test)
+node tests/e2e.cjs   # test w przeglądarce (Chrome, 412x915) + zrzuty ekranu
+node tests/upgrade.cjs  # aktualizacja v0.1 -> bieżąca wersja zachowuje dane (wymaga tagu v0.1: git fetch --tags)
+node tests/update.cjs   # okno aktualizacji (GitHub API i wtyczka Androida są atrapami)
+npx cap sync android && cd android && ./gradlew assembleDebug
+```
+Wtyczka instalatora: `android/app/src/main/java/pl/gierek/wwe2k26tracker/ApkInstallerPlugin.java` (pobiera APK, sprawdza nazwę pakietu, uruchamia instalator systemowy przez FileProvider). APK jest podpisany standardowym kluczem debug Androida (ten sam co v0.1), dzięki czemu instaluje się na starej wersji.

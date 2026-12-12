@@ -1,7 +1,9 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
+const VERSION = '0.2.0';
 import * as DBS from './storage.js';
-import { saveJson, shareJson, pickFile, isNative } from './platform.js';
+import { saveJson, shareJson, pickFile, isNative, apk } from './platform.js';
+import * as UP from './core/update.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,7 +15,7 @@ let sheet = null; let pendingGo = null; const goAfter = (h) => { pendingGo = h; 
 // ---------- persistence ----------
 async function loadIndex() { index = (await DBS.get('index')) || []; }
 async function saveIndex() { await DBS.set('index', index); }
-async function openUniverse(id) { if (U && U.id === id) return; await savingP; U = await DBS.get('u:' + id); recalc(); }
+async function openUniverse(id) { if (U && U.id === id) return; await savingP; U = C.migrate(await DBS.get('u:' + id)); recalc(); }
 function recalc() { ST = U ? C.compute(U) : null; }
 function changed() { recalc(); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 250); }
 let savingP = Promise.resolve();
@@ -48,7 +50,7 @@ function matchLine(m) {
 }
 function matchMeta(m) {
   const t = (m.titleIds || []).map((id) => title(id)).filter(Boolean).map((t) => t.name);
-  const bits = [esc(m.type)]; if (t.length) bits.push('🏆 ' + esc(t.join(' + '))); if (m.cashIn) bits.push('💼 Cash-in');
+  const bits = [esc(m.type)]; if (t.length) bits.push('🏆 ' + esc(t.join(' + '))); if (m.cashIn) bits.push('💼 Cash-in'); const rv = m.rivalryId && U.rivalries.find((x) => x.id === m.rivalryId); if (rv) bits.push('⚔ ' + esc(rv.name));
   const r = m.result || {}; if (r.kind === 'win') bits.push((m.finish ? esc(m.finish) : 'wygrana')); if (r.kind === 'draw') bits.push('remis'); if (r.kind === 'nc') bits.push('no contest');
   return bits.join(' · ');
 }
@@ -56,7 +58,7 @@ function matchMeta(m) {
 // ---------- layout ----------
 function shell(title, body, opts = {}) {
   const tab = opts.tab;
-  const tabs = [['home', 'Pulpit', '◆'], ['cal', 'Kalendarz', '▦'], ['roster', 'Roster', '☰'], ['titles', 'Pasy', '★'], ['riv', 'Rywalizacje', '⚔']];
+  const tabs = [['home', 'Pulpit', '◆'], ['cal', 'Kalendarz', '▦'], ['roster', 'Roster', '☰'], ['titles', 'Pasy', '★'], ['riv', 'Rywalizacje', '⚔'], ['rank', 'Ranking', '▲']];
   return '<header class="top" style="--c:' + (opts.color || 'var(--accent)') + '">' + (opts.back ? '<button class="ib" data-a="back" aria-label="Wstecz">‹</button>' : '<button class="ib logo" data-a="nav" data-x="#/">2K26</button>') +
     '<div class="tt"><div class="t1">' + title + '</div>' + (opts.sub ? '<div class="t2">' + opts.sub + '</div>' : '') + '</div>' +
     (opts.right || '<button class="ib" data-a="nav" data-x="' + base() + '/settings" aria-label="Ustawienia">⚙</button>') + '<span id="saved">✓</span></header>' +
@@ -76,7 +78,7 @@ SCR.home = () => {
   const champs = U.titles.filter((t) => t.active && t.kind === 'title').map((t) => ({ t, c: ST.champ(t.id) }));
   const recent = ST.list.filter((x) => x.m.result && x.m.result.kind).slice(-5).reverse();
   let nextPle = null; for (let k = wk; k < wk + 60 && !nextPle; k++) { const p = C.slotsForWeek(U, k).find((s) => s.kind === 'ple'); if (p) nextPle = p; }
-  const rivs = U.rivalries.filter((r) => r.stage !== 'Zakończona');
+  const rivs = U.rivalries.filter((r) => r.stage !== 'Zakończona'); const top5 = C.ranking(U, ST, {}).slice(0, 5);
   const streaks = Object.entries(ST.rec).filter(([id, r]) => r.streak && r.streak[0] === 'W' && sup(id)).sort((a, b) => parseInt(b[1].streak.slice(1)) - parseInt(a[1].streak.slice(1))).slice(0, 5);
   return shell(esc(U.name), '<section class="weekbar"><button class="ib" data-a="week" data-x="-1">‹</button><div><div class="wk">' + C.weekLabel(wk) + '</div><div class="muted small">Bieżący tydzień</div></div><button class="ib" data-a="week" data-x="1">›</button></section>' +
     '<div class="pad">' +
@@ -85,6 +87,7 @@ SCR.home = () => {
     (nextPle ? '<h3 class="sec">Najbliższa PLE</h3><button class="card ple" data-a="openSlot" data-x="' + esc(nextPle.slot) + '" data-w="' + nextPle.week + '"><div class="h2">' + esc(nextPle.name) + '</div><div class="muted">' + C.weekLabel(nextPle.week) + (nextPle.week > wk ? ' · za ' + (nextPle.week - wk) + ' tyg.' : ' · w tym tygodniu') + '</div></button>' : '') +
     '<h3 class="sec">Mistrzowie</h3><div class="grid2">' + champs.map(({ t, c }) => '<button class="mini" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="lbl">' + esc(t.name) + '</div><div class="val">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni · ' + c.defenses + ' obr.</div>' : '') + '</button>').join('') + '</div>' +
     (rivs.length ? '<h3 class="sec">Aktywne rywalizacje</h3>' + rivs.slice(0, 4).map(rivCard).join('') : '') +
+    (top5.length ? '<h3 class="sec">Ranking – najwięcej wygranych</h3><div class="card list">' + top5.map(rankRow).join('') + '</div><button class="btn" data-a="nav" data-x="' + base() + '/rank">Pełny ranking ›</button>' : '') +
     (streaks.length ? '<h3 class="sec">Serie zwycięstw</h3><div class="card list">' + streaks.map(([id, r]) => '<button class="row" data-a="nav" data-x="' + base() + '/s/' + id + '"><span>' + esc(nm(id)) + '</span><b class="hot">' + r.streak + '</b></button>').join('') + '</div>' : '') +
     (recent.length ? '<h3 class="sec">Ostatnie wyniki</h3><div class="card list">' + recent.map((x) => '<button class="row col" data-a="nav" data-x="' + base() + '/show/' + x.show.id + '"><div class="ml">' + matchLine(x.m) + '</div><div class="muted small">' + esc(x.show.name) + ' · ' + matchMeta(x.m) + '</div></button>').join('') + '</div>' : '') +
     '</div>', { tab: 'home', sub: 'Pulpit' });
@@ -152,6 +155,7 @@ SCR.sup = (p) => {
     (cur.length ? '<div class="belt">🏆 ' + cur.map((x) => esc(x.t.name)).join(' · ') + '</div>' : '') + '</div>' +
     '<div class="pad"><div class="stats4"><div><b>' + r.w + '</b><span>Wygrane</span></div><div><b>' + r.l + '</b><span>Porażki</span></div><div><b>' + r.d + '</b><span>Remisy</span></div><div><b>' + pct(r.pct) + '</b><span>Skut.</span></div></div>' +
     '<div class="stats4 sm"><div><b>' + r.sw + '-' + r.sl + '-' + r.sd + '</b><span>Singiel</span></div><div><b>' + r.tw + '-' + r.tl + '-' + r.td + '</b><span>Tag / multi</span></div><div><b class="' + (r.streak[0] === 'W' ? 'hot' : 'cold') + '">' + (r.streak || '—') + '</b><span>Seria</span></div><div><b>' + held.reduce((a, x) => a + x.rs.length, 0) + '</b><span>Panowania</span></div></div>' +
+    rankCard(s) +
     (s.notes ? '<div class="card small">' + esc(s.notes) + '</div>' : '') +
     '<div class="seg">' + [['m', 'Walki'], ['t', 'Pasy'], ['h', 'Head-to-head']].map(([k, l]) => '<button class="' + (tab === k ? 'on' : '') + '" data-a="ptab" data-x="' + k + '">' + l + '</button>').join('') + '</div>' + tb + '</div>';
   return shell('Profil', html, { back: true, tab: 'roster', color: b ? b.color : null, right: '<button class="ib" data-a="editSup" data-x="' + s.id + '">✎</button>' });
@@ -174,6 +178,28 @@ SCR.title = (p) => {
     (U.titleEvents.filter((e) => e.titleId === t.id).length ? '<h3 class="sec">Wpisy ręczne</h3><div class="card list">' + U.titleEvents.filter((e) => e.titleId === t.id).map((e) => '<div class="row"><span class="small">' + (e.kind === 'set' ? 'Mistrz: ' + holdersName(e.holders) : e.kind === 'vacate' ? 'Zwakowanie' : 'Obrony ' + (e.count > 0 ? '+' : '') + e.count) + ' · ' + dayLabel(C.dayNum(e.week, e.dow)) + '</span><button class="ib sm" data-a="delTE" data-x="' + e.id + '">🗑</button></div>').join('') + '</div>' : '') +
     '<button class="btn ghost" data-a="editTitle" data-x="' + t.id + '">Edytuj pas</button></div>';
   return shell(t.kind === 'mitb' ? 'Money in the Bank' : 'Pas', html, { back: true, tab: 'titles', color: bcolor([t.brandId]) });
+};
+
+
+const rankRow = (x) => '<button class="row rkrow" data-a="nav" data-x="' + base() + '/s/' + x.id + '"><span class="rkn r' + Math.min(x.rank, 4) + '">' + x.rank + '</span><span class="bar" style="--c:' + (brand(x.s.brandId) || { color: '#555' }).color + '"></span><span class="nmw"><b>' + esc(x.s.name) + '</b></span><span class="rkc rec">' + x.w + '-' + x.l + '-' + x.d + '</span><span class="rkc muted">' + pct(x.pct) + '</span><span class="rks ' + (x.streak[0] === 'W' ? 'hot' : x.streak ? 'cold' : 'muted') + '">' + (x.streak || '—') + '</span></button>';
+function rankCard(s) {
+  const all = C.ranking(U, ST, {}); const me = all.find((x) => x.id === s.id);
+  if (!me) return '<div class="card small rkcard"><b>Ranking:</b> <span class="muted">brak rozegranych walk – jeszcze poza rankingiem</span></div>';
+  const bt = s.brandId ? C.ranking(U, ST, { brand: s.brandId }).find((x) => x.id === s.id) : null; const b = brand(s.brandId);
+  const gt = C.ranking(U, ST, { gender: s.gender }).find((x) => x.id === s.id);
+  return '<button class="card rkcard" data-a="nav" data-x="' + base() + '/rank"><div class="lbl">Ranking (wg wygranych)</div><div class="rkline"><span><b class="hot">#' + me.rank + '</b> z ' + all.length + ' ogółem</span>' + (bt ? '<span><b>#' + bt.rank + '</b> w ' + esc(b.name) + '</span>' : '') + (gt ? '<span><b>#' + gt.rank + '</b> ' + (s.gender === 'f' ? 'kobiety' : 'mężczyźni') + '</span>' : '') + '</div></button>';
+}
+SCR.rank = () => {
+  const f = view.rk || (view.rk = { brand: 'all', g: 'all', sort: 'w', all: false });
+  const rows = C.ranking(U, ST, { brand: f.brand, gender: f.g, sort: f.sort, all: f.all });
+  const fb = (k, v, l) => '<button class="pill ' + (f[k] === v ? 'on' : '') + '" data-a="rkf" data-x="' + k + '|' + v + '">' + l + '</button>';
+  const html = '<div class="sticky pad"><div class="pills">' + fb('brand', 'all', 'Wszyscy') + U.brands.map((b) => fb('brand', b.id, esc(b.name))).join('') + fb('brand', 'fa', 'Bez brandu') + '</div>' +
+    '<div class="pills wrap">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + ' ' + fb('sort', 'w', 'Wg wygranych') + fb('sort', 'pct', 'Wg skuteczności %') + '</div></div>' +
+    '<div class="pad"><div class="rkhead"><span>#</span><span class="nmw">Zawodnik</span><span class="rkc">W-L-D</span><span class="rkc">%</span><span class="rks">Seria</span></div>' +
+    (rows.length ? '<div class="card list">' + rows.map(rankRow).join('') + '</div>' : '<div class="empty">Ranking jest pusty – zapisz pierwsze walki z wynikiem, a statystyki pojawią się tutaj.</div>') +
+    '<label class="chk"><input type="checkbox" data-a-change="rkAll" ' + (f.all ? 'checked' : '') + '> Pokaż też zawodników bez walk</label>' +
+    '<p class="muted small">W-L-D = wygrane-porażki-remisy (singiel i tag razem). No contest nie liczy się. Remis przerywa serię. Ranking przelicza się sam po edycji lub usunięciu walki.</p></div>';
+  return shell('Ranking', html, { tab: 'rank' });
 };
 
 SCR.riv = () => {
@@ -199,7 +225,8 @@ SCR.settings = () => {
     '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
     '<h3 class="sec">Premium Live Events</h3><div class="card list">' + U.ples.slice().sort((a, b) => a.month * 10 + a.week - (b.month * 10 + b.week)).map((p) => '<button class="row" data-a="editPle" data-x="' + p.id + '"><span>' + esc(p.name) + '</span><span class="muted small">' + C.MONTHS[p.month] + ', tydz. ' + p.week + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editPle" data-x="">+ Nowa PLE</button>' +
     '<h3 class="sec">Tag teamy i stajnie</h3><div class="card list">' + U.teams.map((g) => '<button class="row" data-a="editTeam" data-x="' + g.id + '"><span>' + esc(g.name) + '</span><span class="muted small">' + g.memberIds.map(nm).map(esc).join(', ') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editTeam" data-x="">+ Nowy team</button>' +
-    '<h3 class="sec">Inne</h3><button class="btn" data-a="nav" data-x="#/">Zmień uniwersum</button><button class="btn ghost danger" data-a="delU">Usuń to uniwersum</button><p class="muted small">Roster startowy: ' + esc(SEED_SOURCE) + '. Aplikacja fanowska, niezwiązana z WWE ani 2K.</p></div>';
+    '<h3 class="sec">Aktualizacje</h3><div class="card"><div>Wersja aplikacji: <b>' + VERSION + '</b></div><p class="small muted">Aplikacja sama sprawdza GitHub raz dziennie. Aktualizacja instaluje się na istniejącą aplikację i nie kasuje danych.</p><button class="btn big" data-a="chkUpd">Sprawdź aktualizacje</button></div>' +
+    '<h3 class="sec">Inne</h3><button class="btn" data-a="nav" data-x="#/">Zmień uniwersum</button><button class="btn ghost danger" data-a="delU">Usuń to uniwersum</button><p class="muted small">Roster startowy: ' + esc(SEED_SOURCE) + '. Aplikacja fanowska, niezwiązana z WWE ani 2K. Wersja ' + VERSION + '.</p></div>';
   return shell('Ustawienia', html, { back: true });
 };
 
@@ -212,7 +239,7 @@ async function render() {
     await openUniverse(h[1]); if (!U) { go('#/'); return; }
     const scr = h[2] || 'home'; const p = h.slice(3);
     if (view.scr !== scr + p.join()) { view.scr = scr + p.join(); if (scr !== 'roster') view.sel = null; if (scr === 'sup') {} }
-    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, settings: SCR.settings }[scr] || SCR.home)(p);
+    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, rank: SCR.rank, settings: SCR.settings }[scr] || SCR.home)(p);
   } else { await flush(); if (!pendingGo) U = null; html = SCR.universes(); }
   const app = $('#app'); const sc = $('.scr', app); const y = sc && app.dataset.k === location.hash ? sc.scrollTop : 0;
   app.innerHTML = html; app.dataset.k = location.hash; const nsc = $('.scr', app); if (nsc) nsc.scrollTop = y;
@@ -228,15 +255,17 @@ const sh = (title, body, foot) => '<div class="shead"><button class="ib" data-a=
 
 // picker (sub-sheet inside a sheet)
 function picker({ title: t, multi, filterBrands, onPick, selected = [] }) {
-  const st = { q: '', all: !filterBrands || !filterBrands.length, sel: new Set(selected) };
+  const st = { q: '', all: !filterBrands || !filterBrands.length, sel: new Set(selected) }; const RK = C.rankMap(U, ST);
+  const inBrand = (s) => st.all || filterBrands.includes(s.brandId);
+  if (!st.all && !U.superstars.some((s) => s.status !== 'released' && inBrand(s))) st.all = true; // nobody on this brand -> show everyone
   const prev = sheet.fn;
   sheet.sub = true; sheet.subPrev = prev;
   sheet.fn = () => {
-    const list = U.superstars.filter((s) => s.status !== 'released' && (st.all || filterBrands.includes(s.brandId)) && (!st.q || s.name.toLowerCase().includes(st.q.toLowerCase()))).sort((a, b) => a.name.localeCompare(b.name));
+    const list = U.superstars.filter((s) => s.status !== 'released' && inBrand(s) && (!st.q || s.name.toLowerCase().includes(st.q.toLowerCase()))).sort((a, b) => a.name.localeCompare(b.name));
     const teams = multi ? U.teams.filter((g) => (st.all || filterBrands.includes(g.brandId)) && (!st.q || g.name.toLowerCase().includes(st.q.toLowerCase()))) : [];
     return sh(t, '<input class="search" id="pq" placeholder="Szukaj…" value="' + esc(st.q) + '" data-a-input="pq">' + (filterBrands && filterBrands.length ? '<div class="pills"><button class="pill ' + (st.all ? '' : 'on') + '" data-a="pall" data-x="0">Ta gala</button><button class="pill ' + (st.all ? 'on' : '') + '" data-a="pall" data-x="1">Wszyscy</button></div>' : '') +
       (teams.length ? '<div class="muted small">Teamy</div><div class="card list">' + teams.map((g) => '<button class="row" data-a="pteam" data-x="' + g.id + '"><b>' + esc(g.name) + '</b><span class="muted small">' + g.memberIds.map(nm).map(esc).join(' & ') + '</span></button>').join('') + '</div>' : '') +
-      '<div class="card list">' + list.map((s) => '<button class="row srow ' + (st.sel.has(s.id) ? 'selected' : '') + '" data-a="pick" data-x="' + s.id + '"><span class="bar" style="--c:' + (brand(s.brandId) || { color: '#555' }).color + '"></span><span class="nmw"><b>' + esc(s.name) + '</b></span>' + (st.sel.has(s.id) ? '<span class="hot">✓</span>' : '') + '</button>').join('') + '</div>',
+      '<div class="card list">' + list.map((s) => '<button class="row srow ' + (st.sel.has(s.id) ? 'selected' : '') + '" data-a="pick" data-x="' + s.id + '"><span class="bar" style="--c:' + (brand(s.brandId) || { color: '#555' }).color + '"></span><span class="nmw"><b>' + esc(s.name) + '</b></span><span class="rec muted small">' + (RK[s.id] ? '#' + RK[s.id] + ' · ' + rec(s.id).w + '-' + rec(s.id).l + '-' + rec(s.id).d : '—') + '</span>' + (st.sel.has(s.id) ? '<span class="hot">✓</span>' : '') + '</button>').join('') + (list.length ? '' : '<div class="empty small">Nikogo nie znaleziono. Spróbuj „Wszyscy”.</div>') + '</div>',
       multi ? '<button class="btn big primary" data-a="pdone">Gotowe (' + st.sel.size + ')</button>' : '');
   };
   const finish = () => { sheet.fn = prev; sheet.sub = false; sheet.skipPop = true; history.back(); onPick([...st.sel]); setTimeout(drawSheet, 0); };
@@ -248,18 +277,45 @@ function picker({ title: t, multi, filterBrands, onPick, selected = [] }) {
   history.pushState({ sheet: 2 }, ''); drawSheet();
 }
 
+// list picker (sub-sheet): items [{v,label,sub}] or {head:'Section'}
+function listPicker({ title: t, items, selected, onPick, search }) {
+  const st = { q: '' }; const prev = sheet.fn; sheet.sub = true; sheet.subPrev = prev;
+  sheet.fn = () => {
+    const q = st.q.toLowerCase(); const vis = items.map((it, i) => ({ it, i })).filter(({ it }) => it.head || !q || it.label.toLowerCase().includes(q));
+    return sh(t, (search ? '<input class="search" id="lq" placeholder="Szukaj…" value="' + esc(st.q) + '" data-a-input="lq">' : '') + '<div class="card list">' + vis.map(({ it, i }) => it.head ? '<div class="lhead">' + esc(it.head) + '</div>' :
+      '<button class="row lrow ' + (it.v === selected ? 'selected' : '') + '" data-a="lpick" data-x="' + i + '"><span class="nmw"><b>' + esc(it.label) + '</b>' + (it.sub ? '<span class="muted small">' + esc(it.sub) + '</span>' : '') + '</span>' + (it.v === selected ? '<span class="hot">✓</span>' : '') + '</button>').join('') + '</div>');
+  };
+  A.lq = (el) => { st.q = el.value; drawSheet(); const i = $('#lq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+  A.lpick = (i) => { const it = items[+i]; sheet.fn = prev; sheet.sub = false; sheet.skipPop = true; history.back(); onPick(it.v); setTimeout(drawSheet, 0); };
+  history.pushState({ sheet: 2 }, ''); drawSheet();
+}
+
 // ---------- match editor ----------
+const multiType = (t) => /tag|handicap|war games/i.test(t);
 function matchEditor(show, m0) {
   const isNew = !m0;
-  const d = m0 ? JSON.parse(JSON.stringify(m0)) : { id: C.uid('m'), type: 'Singles', sides: [{ ids: [] }, { ids: [] }], result: { kind: null }, titleIds: [], cashIn: null, finish: '', notes: '' };
+  const d = m0 ? JSON.parse(JSON.stringify(m0)) : { id: C.uid('m'), type: 'Singles', sides: [{ ids: [] }, { ids: [] }], result: { kind: null }, titleIds: [], cashIn: null, finish: '', notes: '', rivalryId: null };
+  if (d.rivalryId === undefined) d.rivalryId = null;
+  let rivTouched = !!m0 && d.rivalryId !== null; let rivAuto = false; let newRiv = null;
   const showTitles = U.titles.filter((t) => t.active && (t.kind === 'mitb' || !t.brandId || show.brandIds.includes(t.brandId)));
   const others = U.titles.filter((t) => t.active && !showTitles.includes(t));
+  const types = MATCH_TYPES.includes(d.type) ? MATCH_TYPES : [d.type, ...MATCH_TYPES];
+  // automatic rivalry suggestion: when the wrestlers belong to an active rivalry and the user has not chosen anything yet
+  const autoRiv = () => { if (rivTouched || newRiv) return; const sug = C.suggestRivalries(U, d.sides); const was = d.rivalryId; d.rivalryId = sug.length ? sug[0].id : null; rivAuto = !!sug.length; if (was !== d.rivalryId) rivAuto = !!sug.length; };
+  const rivName = () => newRiv ? 'Nowa: ' + newRiv.name : (U.rivalries.find((r) => r.id === d.rivalryId) || {}).name;
+  const rivBlock = () => {
+    const sug = C.suggestRivalries(U, d.sides); const nm_ = rivName();
+    return '<div class="lbl">Rywalizacja (opcjonalnie)</div><button class="bigsel selbtn" data-a="mRivPick"><span>' + (nm_ ? '⚔ ' + esc(nm_) : '<span class="muted">— brak — (dotknij, aby wybrać)</span>') + '</span><i>▾</i></button>' +
+      (rivAuto && !newRiv && sug.length && sug[0].id === d.rivalryId ? '<div class="hint l">⚡ Dopasowano automatycznie – ci zawodnicy są w tej rywalizacji. Walka trafi do jej historii.</div>' : '') +
+      (newRiv ? '<div class="hint l">Rywalizacja zostanie utworzona razem z walką.</div>' : '');
+  };
   const fn = () => {
     const r = d.result || {};
     return sh(isNew ? 'Nowa walka' : 'Edycja walki',
-      '<div class="lbl">Typ walki</div><div class="pills wrap">' + MATCH_TYPES.slice(0, 12).map((t) => '<button class="pill ' + (d.type === t ? 'on' : '') + '" data-a="mType" data-x="' + esc(t) + '">' + esc(t) + '</button>').join('') + '<select data-a-change="mTypeSel"><option value="">więcej…</option>' + MATCH_TYPES.slice(12).map((t) => '<option ' + (d.type === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></div>' +
-      '<div class="lbl">Strony – dotknij stronę, aby wskazać zwycięzcę</div>' + d.sides.map((s, i) => '<div class="sideed ' + (r.kind === 'win' && r.side === i ? 'win' : '') + '"><button class="sname" data-a="mWin" data-x="' + i + '">' + (s.ids.length ? s.ids.map(nm).map(esc).join(' & ') : '<span class="muted">pusta strona</span>') + (r.kind === 'win' && r.side === i ? '<em>ZWYCIĘZCA</em>' : '') + '</button><button class="ib sm" data-a="mPick" data-x="' + i + '">＋</button>' + (d.sides.length > 2 ? '<button class="ib sm" data-a="mDelSide" data-x="' + i + '">✕</button>' : '') + '</div>').join('') +
+      '<div class="lbl">Typ walki / stypulacja</div><button class="bigsel selbtn" data-a="mTypePick"><span>' + esc(d.type) + '</span><i>▾</i></button>' +
+      '<div class="lbl">Strony – dotknij strony, aby wybrać zawodników</div>' + d.sides.map((s, i) => { const win = r.kind === 'win' && r.side === i; return '<div class="sideed ' + (win ? 'win' : '') + '"><button class="sname ' + (s.ids.length ? '' : 'empty') + '" data-a="mPick" data-x="' + i + '">' + (s.ids.length ? '<span>' + s.ids.map(nm).map(esc).join(' &amp; ') + '</span><i class="chg">zmień</i>' : '<span>＋ Dodaj zawodnika' + (multiType(d.type) ? 'ów' : '') + '</span>') + '</button><button class="wbtn ' + (win ? 'on' : '') + '" data-a="mWin" data-x="' + i + '" aria-label="Zwycięzca">' + (win ? '🏆 Wygrał' : 'Wygrał?') + '</button>' + (d.sides.length > 2 ? '<button class="ib sm" data-a="mDelSide" data-x="' + i + '" aria-label="Usuń stronę">✕</button>' : '') + '</div>'; }).join('') +
       '<div class="btnrow"><button class="btn" data-a="mAddSide">+ Strona</button><button class="btn ' + (r.kind === 'draw' ? 'primary' : '') + '" data-a="mRes" data-x="draw">Remis</button><button class="btn ' + (r.kind === 'nc' ? 'primary' : '') + '" data-a="mRes" data-x="nc">No contest</button><button class="btn ghost" data-a="mRes" data-x="">Bez wyniku</button></div>' +
+      rivBlock() +
       '<div class="lbl">Zakończenie</div><div class="pills wrap">' + FINISHES.map((f) => '<button class="pill ' + (d.finish === f ? 'on' : '') + '" data-a="mFin" data-x="' + f + '">' + f + '</button>').join('') + '</div>' +
       '<div class="lbl">Stawka: pas(y) / walizka (zaznacz 2 dla double title)</div><div class="pills wrap">' + showTitles.map((t) => '<button class="pill ' + (d.titleIds.includes(t.id) ? 'on' : '') + '" data-a="mTitle" data-x="' + t.id + '">' + (t.kind === 'mitb' ? '💼 ' : '') + esc(t.name) + '</button>').join('') + (others.length ? '<select data-a-change="mTitleSel"><option value="">inny pas…</option>' + others.map((t) => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('') + '</select>' : '') + '</div>' +
       cashBox() +
@@ -271,31 +327,59 @@ function matchEditor(show, m0) {
     if (!cases.length && !d.cashIn) return '';
     return '<div class="lbl">Money in the Bank cash-in</div><div class="pills wrap"><button class="pill ' + (!d.cashIn ? 'on' : '') + '" data-a="mCash" data-x="">Brak</button>' + cases.map(({ t, c }) => '<button class="pill ' + (d.cashIn && d.cashIn.briefcaseId === t.id ? 'on' : '') + '" data-a="mCash" data-x="' + t.id + '">💼 ' + (c ? esc(c.holders.map(nm).join(' & ')) : esc(t.name)) + '</button>').join('') + '</div>';
   };
-  A.mType = (t) => { d.type = t; if (/tag/i.test(t) && d.sides.every((s) => !s.ids.length)) {} if (t === 'Triple Threat' && d.sides.length < 3) d.sides.push({ ids: [] }); if (t === 'Fatal 4-Way') while (d.sides.length < 4) d.sides.push({ ids: [] }); drawSheet(); };
-  A.mTypeSel = (el) => { if (el.value) { d.type = el.value; drawSheet(); } };
-  A.mWin = (i) => { i = +i; d.result = d.result && d.result.kind === 'win' && d.result.side === i ? { kind: null } : { kind: 'win', side: i }; drawSheet(); };
+  const setType = (t) => {
+    d.type = t; const need = t === 'Triple Threat' ? 3 : t === 'Fatal 4-Way' ? 4 : 2;
+    while (d.sides.length < need) d.sides.push({ ids: [] });
+    if (/^(Singles|Tag Team|Six-Man Tag|Eight-Man Tag|Handicap)$/.test(t)) while (d.sides.length > 2 && !d.sides[d.sides.length - 1].ids.length) d.sides.pop();
+    if (d.result && d.result.kind === 'win' && !d.sides[d.result.side]) d.result = { kind: null };
+  };
+  A.mTypePick = () => listPicker({ title: 'Typ walki', search: true, selected: d.type, items: types.map((t) => ({ v: t, label: t })), onPick: (v) => { setType(v); } });
+  A.mWin = (i) => { i = +i; if (!d.sides[i].ids.length) { toast('Najpierw wybierz zawodnika tej strony'); return; } d.result = d.result && d.result.kind === 'win' && d.result.side === i ? { kind: null } : { kind: 'win', side: i }; drawSheet(); };
   A.mRes = (k) => { d.result = { kind: k || null }; drawSheet(); };
   A.mFin = (f) => { d.finish = d.finish === f ? '' : f; drawSheet(); };
   A.mTitle = (id) => { d.titleIds.includes(id) ? (d.titleIds = d.titleIds.filter((x) => x !== id)) : d.titleIds.push(id); drawSheet(); };
   A.mTitleSel = (el) => { if (el.value && !d.titleIds.includes(el.value)) d.titleIds.push(el.value); drawSheet(); };
   A.mAddSide = () => { d.sides.push({ ids: [] }); drawSheet(); };
-  A.mDelSide = (i) => { d.sides.splice(+i, 1); d.result = { kind: null }; drawSheet(); };
+  A.mDelSide = (i) => { d.sides.splice(+i, 1); d.result = { kind: null }; autoRiv(); drawSheet(); };
   A.mNotes = (el) => { d.notes = el.value; };
-  A.mPick = (i) => { i = +i; picker({ title: 'Strona ' + (i + 1), multi: 'side', filterBrands: show.brandIds, selected: d.sides[i].ids, onPick: (ids) => { d.sides[i].ids = ids; d.sides.forEach((s, j) => { if (j !== i) s.ids = s.ids.filter((x) => !ids.includes(x)); }); } }); };
+  A.mPick = (i) => { i = +i; const multi = multiType(d.type) || d.sides[i].ids.length > 1;
+    picker({ title: 'Strona ' + (i + 1) + (multi ? ' – wybierz zawodników' : ' – wybierz zawodnika'), multi: multi ? 'side' : false, filterBrands: show.brandIds, selected: d.sides[i].ids, onPick: (ids) => { d.sides[i].ids = ids; d.sides.forEach((s, j) => { if (j !== i) s.ids = s.ids.filter((x) => !ids.includes(x)); }); if (d.result && d.result.kind === 'win' && !d.sides[d.result.side].ids.length) d.result = { kind: null }; autoRiv(); } }); };
+  A.mRivPick = () => {
+    const sug = C.suggestRivalries(U, d.sides); const sugIds = new Set(sug.map((r) => r.id)); const rest = U.rivalries.filter((r) => !sugIds.has(r.id));
+    const it = (r, pre) => ({ v: r.id, label: pre + r.name, sub: r.sides.map((x) => x.map(nm).join(' & ')).join(' vs ') + (r.stage === 'Zakończona' ? ' · zakończona' : '') });
+    const items = [{ v: '', label: '— brak —' }, { v: '__create', label: '＋ Nowa rywalizacja z tych zawodników…' }];
+    if (sug.length) items.push({ head: 'Sugerowane (ci zawodnicy)' }, ...sug.map((r) => it(r, '★ ')));
+    if (rest.length) items.push({ head: sug.length ? 'Pozostałe' : 'Istniejące rywalizacje' }, ...rest.map((r) => it(r, '')));
+    listPicker({ title: 'Rywalizacja', items, selected: newRiv ? '__new' : d.rivalryId || '', onPick: (v) => A.mRiv(v) });
+  };
+  A.mRiv = (v) => {
+    if (v === '__create') {
+      const filled = d.sides.filter((s) => s.ids.length);
+      if (filled.length < 2) { toast('Najpierw wybierz zawodników po obu stronach'); return; }
+      const def = filled.map((s) => s.ids.map(nm).join(' & ')).join(' vs ');
+      const name = prompt('Nazwa nowej rywalizacji', def); if (name === null) return;
+      newRiv = { name: name.trim() || def, sides: filled.map((s) => s.ids.slice()) }; rivTouched = true; d.rivalryId = null; rivAuto = false; return;
+    }
+    if (v === '__new') return;
+    rivTouched = true; rivAuto = false; newRiv = null; d.rivalryId = v;
+  };
   A.mCash = (bid) => {
     if (!bid) { if (d.cashIn) { const h = d.cashIn.holderId; d.sides = d.sides.filter((s) => !(s.ids.length === 1 && s.ids[0] === h && s.cash)); } d.cashIn = null; drawSheet(); return; }
     const c = ST.champ(bid); const h = d.cashIn && d.cashIn.briefcaseId === bid ? d.cashIn.holderId : c && c.holders[0];
     d.cashIn = { briefcaseId: bid, holderId: h };
     if (h && !d.sides.some((s) => s.ids.includes(h))) d.sides.push({ ids: [h], cash: true });
-    drawSheet();
+    autoRiv(); drawSheet();
   };
   A.mSave = () => {
     d.sides = d.sides.filter((s, i) => s.ids.length || i < 2);
+    if (d.sides.filter((s) => s.ids.length).length < 1) { toast('Wybierz zawodników'); return; }
     if (d.result && d.result.kind === 'win' && !d.sides[d.result.side]) d.result = { kind: null };
+    if (newRiv) { const rv = { id: C.uid('r'), name: newRiv.name, brandId: show.brandIds.length === 1 ? show.brandIds[0] : null, stage: 'Budowanie', sides: newRiv.sides, log: [], week: show.week }; U.rivalries.push(rv); d.rivalryId = rv.id; }
     if (isNew) show.matches.push(d); else show.matches[show.matches.findIndex((x) => x.id === d.id)] = d;
     changed(); closeSheet(); render(); toast('Zapisano walkę');
   };
   A.mDel = () => { if (!confirm('Usunąć tę walkę? Statystyki zostaną przeliczone.')) return; show.matches = show.matches.filter((x) => x.id !== d.id); changed(); closeSheet(); render(); };
+  autoRiv();
   openSheet(fn);
 }
 
@@ -368,12 +452,14 @@ Object.assign(A, {
       const sides = d.sides.filter((s) => s.length); if (sides.length < 2) return 'Potrzebne co najmniej 2 strony';
       const name = x.name || sides.map((s) => s.map(nm).join(' & ')).join(' vs ');
       if (id) Object.assign(r, { name, brandId: x.brandId || null, stage: x.stage, sides }); else U.rivalries.push({ id: C.uid('r'), name, brandId: x.brandId || null, stage: x.stage, sides, log: [], week: U.current });
-    }, id && (() => { U.rivalries = U.rivalries.filter((q) => q.id !== id); goAfter(base() + '/riv'); }));
+    }, id && (() => { U.rivalries = U.rivalries.filter((q) => q.id !== id); U.shows.forEach((s) => s.matches.forEach((m) => { if (m.rivalryId === id) m.rivalryId = null; })); goAfter(base() + '/riv'); }));
     const keep = () => document.querySelectorAll('#sheet [data-f]').forEach((el) => { d[el.dataset.f] = el.value; });
     A.rAdd = () => { keep(); d.sides.push([]); drawSheet(); };
     A.rDel = (i) => { keep(); d.sides.splice(+i, 1); drawSheet(); };
     A.rPick = (i) => { keep(); picker({ title: 'Strona ' + (+i + 1), multi: true, selected: d.sides[+i], onPick: (ids) => { d.sides[+i] = ids; } }); };
   },
+  rkf: (x) => { const [k, v] = x.split('|'); (view.rk || (view.rk = { brand: 'all', g: 'all', sort: 'w', all: false }))[k] = v; render(); },
+  rkAll: (el) => { view.rk.all = el.checked; render(); },
   rivStage: (x) => { const [id, st] = x.split('|'); U.rivalries.find((r) => r.id === id).stage = st; changed(); render(); },
   addLog: (id) => { const t = $('#logtxt').value.trim(); if (!t) return; U.rivalries.find((r) => r.id === id).log.push({ id: C.uid('l'), week: U.current, text: t }); changed(); render(); },
   delLog: (x) => { const [id, lid] = x.split('|'); const r = U.rivalries.find((q) => q.id === id); r.log = r.log.filter((l) => l.id !== lid); changed(); render(); },
@@ -409,7 +495,61 @@ async function importText(text) {
   }
   await saveIndex(); toast('Zaimportowano: ' + n); if (arr.length === 1) go('#/u/' + arr[0].id + '/home'); else render();
 }
-window.__test = { importText, get U() { return U; }, get ST() { return ST; }, flush };
+window.__test = { checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+
+// ---------- updater (GitHub Releases) ----------
+let upd = null; // {rel, state:'idle'|'perm'|'dl'|'inst'|'err', pct, msg}
+async function fetchLatest() {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
+  try { const res = await fetch(UP.API_LATEST, { headers: { Accept: 'application/vnd.github+json' }, signal: ctl.signal }); if (!res.ok) throw new Error('HTTP ' + res.status); return UP.parseRelease(await res.json()); }
+  finally { clearTimeout(to); }
+}
+async function checkUpdate(manual) {
+  let rel; try { rel = await fetchLatest(); } catch (e) { if (manual) toast('Nie udało się sprawdzić aktualizacji (brak internetu?)'); return null; }
+  try { const meta = (await DBS.get('meta')) || {}; meta.lastUpdateCheck = Date.now(); await DBS.set('meta', meta); } catch (e) {}
+  if (!rel) { if (manual) toast('Nie znaleziono wydania w GitHubie'); return null; }
+  if (UP.isNewer(rel.version, VERSION)) { showUpdate(rel); return rel; }
+  if (manual) toast('Masz najnowszą wersję (' + VERSION + ')');
+  return null;
+}
+async function autoCheckUpdate() {
+  try { const meta = (await DBS.get('meta')) || {}; if (!UP.shouldCheck(meta.lastUpdateCheck, Date.now())) return; await checkUpdate(false); } catch (e) {}
+}
+function showUpdate(rel) {
+  if (sheet) return; // never interrupt a form that is open
+  upd = { rel, state: 'idle', pct: 0, msg: '' };
+  openSheet(() => {
+    const native = isNative(); const busy = upd.state === 'dl' || upd.state === 'inst';
+    const body = '<div class="updh"><div class="big2">Nowa wersja ' + esc(rel.version) + '</div><div class="muted small">Masz teraz ' + VERSION + '. Twoje dane zostają na telefonie.</div></div>' +
+      '<div class="lbl">Co nowego</div><div class="card notes">' + (rel.notes ? esc(rel.notes) : '<span class="muted">Brak opisu.</span>') + '</div>' +
+      (upd.state === 'dl' ? '<div class="prog"><i style="width:' + upd.pct + '%"></i></div><div class="small muted">Pobieranie… ' + upd.pct + '%</div>' : '') +
+      (upd.msg ? '<div class="card small updmsg">' + esc(upd.msg) + '</div>' : '') +
+      (native ? '' : '<div class="small muted">Na komputerze pobierz plik zip z nową wersją, rozpakuj go i podmień index.html. Dane trzymaj w kopii JSON (Ustawienia).</div>');
+    const foot = native
+      ? '<button class="btn big primary" data-a="updGo" ' + (busy ? 'disabled' : '') + '>' + (upd.state === 'dl' ? 'Pobieranie…' : upd.state === 'err' || upd.state === 'perm' ? 'Spróbuj ponownie' : 'Aktualizuj') + '</button>' +
+        '<button class="btn ghost" data-a="updWeb">Pobierz w przeglądarce</button><button class="btn ghost" data-a="closeSheet">Później</button>'
+      : (rel.zipUrl ? '<a class="btn big primary" href="' + esc(rel.zipUrl) + '" target="_blank" rel="noopener">Pobierz wersję na Windows (zip)</a>' : '') +
+        (rel.pageUrl ? '<a class="btn ghost" href="' + esc(rel.pageUrl) + '" target="_blank" rel="noopener">Strona wydania</a>' : '') + '<button class="btn ghost" data-a="closeSheet">Później</button>';
+    return sh('Dostępna aktualizacja', body, foot);
+  });
+}
+const updSet = (p) => { Object.assign(upd, p); if (sheet) drawSheet(); };
+A.updWeb = () => { const u = upd.rel.apkUrl || upd.rel.pageUrl; if (!u) return; apk().openUrl({ url: u }).catch(() => window.open(u, '_blank')); };
+A.updGo = async () => {
+  if (!upd || upd.state === 'dl' || upd.state === 'inst') return; const rel = upd.rel;
+  if (!rel.apkUrl) { updSet({ state: 'err', msg: 'Wydanie nie zawiera pliku APK – użyj „Pobierz w przeglądarce”.' }); return; }
+  try {
+    const can = await apk().canInstall();
+    if (!can.allowed) { updSet({ state: 'perm', msg: 'Android musi najpierw pozwolić tej aplikacji na instalowanie aplikacji. Za chwilę otworzą się ustawienia – włącz „Zezwalaj z tego źródła”, wróć tutaj i dotknij „Spróbuj ponownie”.' }); setTimeout(() => apk().openInstallSettings().catch(() => {}), 1200); return; }
+    updSet({ state: 'dl', pct: 0, msg: '' });
+    const h = await apk().addListener('progress', (p) => { if (p.total > 0) updSet({ pct: Math.min(99, Math.round(p.done * 100 / p.total)) }); });
+    try { await apk().download({ url: rel.apkUrl }); } finally { h && h.remove && h.remove(); }
+    updSet({ state: 'inst', pct: 100, msg: 'Pobrano. Uruchamiam instalator – potwierdź instalację na ekranie Androida. Aplikacja zrestartuje się po instalacji, a dane zostaną zachowane.' });
+    await apk().install();
+    updSet({ state: 'idle' });
+  } catch (e) { updSet({ state: 'err', msg: String((e && e.message) || e) + ' Możesz też użyć „Pobierz w przeglądarce”.' }); }
+};
+A.chkUpd = () => { toast('Sprawdzam…'); checkUpdate(true); };
 
 // ---------- events ----------
 document.addEventListener('click', (e) => {
@@ -421,4 +561,4 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => { const el = e.target; if (el.dataset.aChange && A[el.dataset.aChange]) A[el.dataset.aChange](el); });
 
-(async function start() { await DBS.init(); await loadIndex(); if (!location.hash && index.length === 1) location.hash = '#/u/' + index[0].id + '/home'; render(); })();
+(async function start() { await DBS.init(); await loadIndex(); if (!location.hash && index.length === 1) location.hash = '#/u/' + index[0].id + '/home'; render(); setTimeout(autoCheckUpdate, 2500); })();

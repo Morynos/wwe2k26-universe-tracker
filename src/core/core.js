@@ -13,7 +13,7 @@ let _c = 0;
 export const uid = (p = 'x') => p + Date.now().toString(36) + (_c++).toString(36) + Math.random().toString(36).slice(2, 6);
 
 export function newUniverse({ name = 'Moje Universe', seed = true, startMonth = 4 } = {}) {
-  const u = { id: uid('u'), app: 'wwe2k26-universe-tracker', schema: 1, name, createdAt: new Date().toISOString(),
+  const u = { id: uid('u'), app: 'wwe2k26-universe-tracker', schema: 2, name, createdAt: new Date().toISOString(),
     current: weekKey(1, startMonth, 1), brands: [], ples: [], superstars: [], teams: [], titles: [], shows: [], titleEvents: [], rivalries: [] };
   const bmap = {};
   for (const b of BRANDS) { const id = uid('b'); bmap[b.key] = id; u.brands.push({ id, name: b.name, short: b.short, color: b.color, dow: b.dow, weekly: true }); }
@@ -133,18 +133,61 @@ export function opponents(stats, a) {
   for (const mm of x.matches) mm.m.sides.forEach((s, i) => { if (i !== mm.sideIdx) s.ids.forEach((id) => { c[id] = (c[id] || 0) + 1; }); });
   return Object.entries(c).sort((p, q) => q[1] - p[1]).map(([id, n]) => ({ id, n }));
 }
+// true when two or more rivalry sides appear on two or more different sides of the match
+export function sidesLink(riv, matchSides) {
+  const hit = new Set();
+  matchSides.forEach((s, i) => riv.sides.forEach((rs, j) => { if (rs.some((id) => s.ids.includes(id))) hit.add(j + ':' + i); }));
+  const rivSides = new Set([...hit].map((h) => h.split(':')[0])); const mSides = new Set([...hit].map((h) => h.split(':')[1]));
+  return rivSides.size >= 2 && mSides.size >= 2;
+}
+// rivalryId: undefined/null = automatic (by participants), '' = explicitly none, id = explicitly that rivalry
 export function rivalryMatches(stats, riv) {
   return stats.list.filter(({ m }) => {
-    const hit = new Set();
-    m.sides.forEach((s, i) => riv.sides.forEach((rs, j) => { if (rs.some((id) => s.ids.includes(id))) hit.add(j + ':' + i); }));
-    const sidesHit = new Set([...hit].map((h) => h.split(':')[0])); const matchSides = new Set([...hit].map((h) => h.split(':')[1]));
-    return sidesHit.size >= 2 && matchSides.size >= 2;
+    if (m.rivalryId) return m.rivalryId === riv.id;
+    if (m.rivalryId === '') return false;
+    return sidesLink(riv, m.sides);
   });
+}
+// active rivalries that the given match sides belong to, best (most shared wrestlers) first
+export function suggestRivalries(u, matchSides) {
+  const ids = new Set(); matchSides.forEach((s) => s.ids.forEach((x) => ids.add(x)));
+  return u.rivalries.filter((r) => r.stage !== 'Zakończona' && sidesLink(r, matchSides))
+    .map((r) => ({ r, n: r.sides.reduce((a, s) => a + s.filter((x) => ids.has(x)).length, 0) })).sort((a, b) => b.n - a.n).map((x) => x.r);
+}
+
+// ----- rankings -----
+// opts: {brand:'all'|'fa'|brandId, gender:'all'|'m'|'f', sort:'w'|'pct', all:boolean (include wrestlers without matches)}
+export function ranking(u, stats, opts = {}) {
+  const { brand = 'all', gender = 'all', sort = 'w', all = false } = opts;
+  const rows = u.superstars.filter((s) => s.status !== 'released' &&
+    (brand === 'all' || (brand === 'fa' ? !s.brandId : s.brandId === brand)) && (gender === 'all' || s.gender === gender))
+    .map((s) => { const r = stats.rec[s.id] || {}; return { id: s.id, s, w: r.w || 0, l: r.l || 0, d: r.d || 0, total: r.total || 0, pct: r.pct || 0, streak: r.streak || '' }; })
+    .filter((x) => all || x.total > 0);
+  const byName = (a, b) => a.s.name.localeCompare(b.s.name);
+  rows.sort(sort === 'pct'
+    ? (a, b) => b.pct - a.pct || b.w - a.w || a.l - b.l || byName(a, b)
+    : (a, b) => b.w - a.w || b.pct - a.pct || a.l - b.l || byName(a, b));
+  rows.forEach((x, i) => { x.rank = i + 1; });
+  return rows;
+}
+// rank of each wrestler (by wins) across the whole universe, optionally within one brand
+export function rankMap(u, stats, brand = 'all') {
+  const m = {}; ranking(u, stats, { brand }).forEach((x) => { m[x.id] = x.rank; }); return m;
+}
+// bring older saves up to the current schema (non-destructive)
+export function migrate(u) {
+  if (!u) return u;
+  if (!u.schema || u.schema < 2) {
+    (u.shows || []).forEach((s) => (s.matches || []).forEach((m) => { if (!('rivalryId' in m)) m.rivalryId = null; }));
+    u.schema = 2;
+  }
+  return u;
 }
 
 export function validateImport(obj) {
   const arr = obj && Array.isArray(obj.universes) ? obj.universes : obj && obj.app === 'wwe2k26-universe-tracker' && obj.superstars ? [obj] : null;
   if (!arr) throw new Error('To nie jest plik kopii 2K26 Universe Tracker.');
+  for (const u of arr) migrate(u);
   for (const u of arr) for (const k of ['brands', 'superstars', 'titles', 'shows', 'titleEvents', 'rivalries', 'teams', 'ples']) if (!Array.isArray(u[k])) throw new Error('Uszkodzony plik: brak pola ' + k);
   return arr;
 }

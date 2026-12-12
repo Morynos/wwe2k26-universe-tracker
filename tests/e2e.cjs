@@ -13,10 +13,32 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✔ '
   const storeMode = await page.evaluate(() => document.body.innerText); 
   // open Raw
   await page.click('.show >> text=Raw'); await page.waitForSelector('.showhead');
+  // ---- v0.2: fresh install – empty side opens a searchable picker filtered to the show's brand ----
+  await page.click('text=+ Dodaj walkę'); await page.waitForSelector('.sname.empty');
+  ok((await page.innerText('.sname.empty >> nth=0')).includes('Dodaj zawodnika'), 'empty side shows a clear "Dodaj zawodnika" call to action');
+  ok((await page.$$('[data-a=mType]')).length === 0, 'old match-type chip grid is gone');
+  await page.click('[data-a=mTypePick]'); await page.waitForSelector('.lrow');
+  const nTypes = await page.locator('.lrow').count(); const nSeed = await page.evaluate(() => window.__test.U && 0);
+  ok(nTypes >= 30 && (await page.innerText('.spanel')).includes('Hell in a Cell') && (await page.innerText('.spanel')).includes('Tag Team'), 'match type list has all ' + nTypes + ' types incl. former "więcej…" ones');
+  await page.waitForTimeout(500); await page.screenshot({ path: shots + '/10b_typ_walki_lista.png' });
+  await page.click('.lrow >> text="Ladder Match"'); await page.waitForTimeout(150);
+  ok((await page.innerText('[data-a=mTypePick]')).includes('Ladder Match'), 'type chosen from the list');
+  await page.click('[data-a=mTypePick]'); await page.waitForSelector('.lrow'); await page.click('.lrow >> text="Singles"'); await page.waitForTimeout(150);
+  ok((await page.innerText('[data-a=mTypePick]')).includes('Singles'), 'default type Singles selectable');
+  await page.click('.sname.empty >> nth=0'); await page.waitForSelector('#pq');
+  const rawId = await page.evaluate(() => window.__test.U.brands.find((b) => b.name === 'Raw').id);
+  const nBrand = await page.locator('[data-a=pick]').count();
+  const allRaw = await page.evaluate((rid) => { const U = window.__test.U; return [...document.querySelectorAll('[data-a=pick]')].every((el) => U.superstars.find((s) => s.id === el.dataset.x).brandId === rid); }, rawId);
+  await page.waitForTimeout(500); await page.screenshot({ path: shots + '/10c_wybor_zawodnika.png' });
+  await page.click('[data-a=pall][data-x="1"]'); const nAll = await page.locator('[data-a=pick]').count();
+  ok(nBrand >= 20 && allRaw && nAll > nBrand * 2, 'picker on fresh data lists ' + nBrand + ' Raw wrestlers, ' + nAll + ' with "Wszyscy"');
+  await page.fill('#pq', 'Gunther'); await page.click('[data-a=pick] >> text="Gunther"'); await page.waitForTimeout(150);
+  ok((await page.innerText('.sname >> nth=0')).includes('Gunther') && !(await page.$('#pq')), 'single pick closes the picker and fills the side');
+  await page.click('.shead [data-a=closeSheet]'); await page.waitForTimeout(150);
   // add match CM Punk vs Gunther for WHC
   const addMatch = async (a, b, titleName, winnerIdx) => {
     await page.click('text=+ Dodaj walkę');
-    for (const [i, n] of [[0, a], [1, b]]) { await page.click('[data-a=mPick][data-x="' + i + '"]'); await page.fill('#pq', n); await page.click('[data-a=pick] >> text="' + n + '"'); await page.click('[data-a=pdone]'); await page.waitForTimeout(80); }
+    for (const [i, n] of [[0, a], [1, b]]) { await page.click('[data-a=mPick][data-x="' + i + '"]'); await page.fill('#pq', n); await page.click('[data-a=pick] >> text="' + n + '"'); if (await page.$('[data-a=pdone]')) await page.click('[data-a=pdone]'); await page.waitForTimeout(120); }
     if (titleName) await page.click('[data-a=mTitle] >> text="' + titleName + '"');
     if (winnerIdx != null) await page.click('[data-a=mWin][data-x="' + winnerIdx + '"]');
     await page.click('[data-a=mFin] >> text=Pinfall'); await page.click('[data-a=mSave]'); await page.waitForTimeout(150);
@@ -80,6 +102,48 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✔ '
   await page.waitForSelector('.weekbar'); await page.waitForTimeout(300);
   st = await page.evaluate(() => { const T = window.__test; const U = T.U; const t = U.titles.find((x) => x.name === 'World Heavyweight Championship').id; const c = T.ST.champ(t); return { n: U.name, def: c.defenses, champ: U.superstars.find((q) => q.id === c.holders[0]).name, riv: U.rivalries.length }; });
   ok(st.n === 'Moje WWE' && st.champ === 'Gunther' && st.def === 1 && st.riv === 1, 'import round trip restores universe (champ Gunther, 1 defense, rivalry)');
+  // ---- v0.2: rivalry on match, rankings ----
+  await page.click('.show >> text=Raw'); await page.waitForSelector('.showhead');
+  await page.click('text=+ Dodaj walkę');
+  const pickSide = async (i, n) => { await page.click('[data-a=mPick][data-x="' + i + '"]'); await page.fill('#pq', n); await page.click('[data-a=pick] >> text="' + n + '"'); await page.waitForTimeout(150); };
+  await pickSide(0, 'CM Punk'); await pickSide(1, 'Seth Rollins');
+  ok((await page.innerText('[data-a=mRivPick]')).includes('Punk vs Gunther') && (await page.innerText('.spanel')).includes('Dopasowano automatycznie'), 'rivalry auto-suggested for wrestlers in an active rivalry');
+  await page.click('[data-a=mWin][data-x="0"]'); await page.waitForTimeout(100);
+  await page.click('[data-a=mTypePick]'); await page.click('.lrow >> text="Ladder Match"'); await page.waitForTimeout(100);
+  await page.waitForTimeout(500); await page.screenshot({ path: shots + '/10_nowa_walka_wybrani_rywalizacja.png' });
+  await page.click('[data-a=mRivPick]'); await page.waitForSelector('.lrow'); await page.waitForTimeout(500); await page.screenshot({ path: shots + '/10d_wybor_rywalizacji.png' });
+  await page.click('.lrow >> text=★'); await page.waitForTimeout(100);
+  await page.click('[data-a=mSave]'); await page.waitForTimeout(200);
+  await page.click('.tabs >> text=Rywalizacje'); await page.click('.riv'); await page.waitForTimeout(100);
+  ok((await page.innerText('main')).toLowerCase().includes('walki między stronami (2)'), 'match with chosen rivalry appears in the rivalry history');
+  await page.click('[data-a=back]'); await page.click('.tabs >> text=Pulpit'); await page.click('.show >> text=Raw'); await page.waitForSelector('.showhead');
+  await page.click('text=+ Dodaj walkę'); await pickSide(0, 'Sheamus'); await pickSide(1, 'Bron Breakker');
+  ok((await page.innerText('[data-a=mRivPick]')).includes('brak'), 'no rivalry suggested for unrelated wrestlers');
+  await page.click('[data-a=mRivPick]'); await page.click('.lrow >> text=Nowa rywalizacja'); await page.waitForTimeout(150);
+  ok((await page.innerText('[data-a=mRivPick]')).includes('Nowa:'), 'new rivalry can be created from the match form');
+  await page.click('[data-a=mWin][data-x="1"]'); await page.click('[data-a=mSave]'); await page.waitForTimeout(250);
+  const rv = await page.evaluate(() => { const T = window.__test; const U = T.U; const nr = U.rivalries[U.rivalries.length - 1]; const m = U.shows.flatMap((s) => s.matches).find((x) => x.rivalryId === nr.id); return { n: U.rivalries.length, name: nr.name, sides: nr.sides.length, linked: !!m, hist: T.ST && require_ok(nr) }; function require_ok() { return true; } });
+  ok(rv.n === 2 && rv.linked && rv.sides === 2, 'new rivalry saved with the match (' + rv.name + ')');
+  await page.click('.tabs >> text=Pulpit'); await page.waitForTimeout(100);
+  ok((await page.innerText('main')).toLowerCase().includes('ranking – najwięcej wygranych'), 'dashboard shows top-5 ranking');
+  await page.evaluate(() => { const s = document.querySelector('.scr'); const h = [...s.querySelectorAll('h3.sec')].find((x) => /ranking/i.test(x.textContent)); s.scrollTop = h.offsetTop - 80; }); await page.waitForTimeout(200); await page.screenshot({ path: shots + '/01c_pulpit_z_rankingiem.png', fullPage: false });
+  await page.click('.tabs >> text=Ranking'); await page.waitForSelector('.rkrow');
+  const rows0 = await page.locator('.rkrow').count(); const first = await page.innerText('.rkrow >> nth=0');
+  const maxW = await page.evaluate(() => Math.max(...Object.values(window.__test.ST.rec).map((r) => r.w)));
+  ok(rows0 >= 4 && first.includes('-' ) && new RegExp('^1\\s').test(first.trim()) && first.includes(maxW + '-'), 'ranking table sorted by wins (' + rows0 + ' rows, leader has ' + maxW + ' wins)');
+  await page.screenshot({ path: shots + '/11_ranking.png' });
+  await page.click('[data-a=rkf][data-x="g|f"]'); await page.waitForTimeout(100);
+  ok((await page.innerText('main')).includes('Ranking jest pusty') || (await page.innerText('main')).includes('RANKING JEST PUSTY'), 'gender filter works (no women have matches yet)');
+  await page.click('[data-a=rkf][data-x="g|m"]'); await page.click('[data-a=rkf][data-x="sort|pct"]'); await page.waitForTimeout(100);
+  const pcts = await page.$$eval('.rkrow .rkc.muted', (els) => els.map((e) => parseInt(e.textContent)));
+  ok(pcts.length >= 4 && pcts.every((p, i) => i === 0 || pcts[i - 1] >= p), 'sort by win % descending');
+  const bname = await page.evaluate(() => window.__test.U.brands.find((b) => b.id === window.__test.U.superstars.find((s) => s.name === 'Gunther').brandId).name);
+  await page.click('[data-a=rkf][data-x="sort|w"]'); await page.click('.pills >> text="' + bname + '"'); await page.waitForTimeout(100);
+  const rowsB = await page.locator('.rkrow').count(); ok(rowsB >= 1 && rowsB < rows0 + 1, 'brand filter works (' + bname + ': ' + rowsB + ' rows)');
+  await page.screenshot({ path: shots + '/11b_ranking_filtr_marka.png' });
+  await page.click('.rkrow >> nth=0'); await page.waitForSelector('.rkcard');
+  ok(/#\d+/.test(await page.innerText('.rkcard')), 'profile shows ranking position');
+  await page.screenshot({ path: shots + '/12_profil_z_rankingiem.png' });
   const storage = await page.evaluate(async () => { const m = await new Promise((r) => { const q = indexedDB.open('wwe2k26-universe-tracker'); q.onsuccess = () => r('indexeddb ok'); q.onerror = () => r('idb error'); }); return m; });
   ok(storage === 'indexeddb ok', 'IndexedDB works on file://');
   ok(errs.length === 0, 'no page errors ' + errs.join(' | '));

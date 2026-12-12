@@ -1,8 +1,10 @@
 // Platform helpers: file export / import on web and Android (Capacitor).
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-export const isNative = () => Capacitor.isNativePlatform();
+const ApkInstallerNative = registerPlugin('ApkInstaller');
+export const isNative = () => !!window.__forceNative || Capacitor.isNativePlatform(); // __forceNative: test hook
+export const apk = () => window.__apkStub || ApkInstallerNative; // native updater plugin (stub in tests)
 export async function saveJson(filename, text) {
   if (!isNative()) {
     const blob = new Blob([text], { type: 'application/json' }); const a = document.createElement('a');
