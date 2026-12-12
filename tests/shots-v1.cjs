@@ -4,7 +4,7 @@ const root = path.join(__dirname, '..'); const url = 'file://' + path.join(root,
 (async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const page = await (await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, hasTouch: true })).newPage();
-  page.on('dialog', (d) => d.accept()); await page.goto(url); await page.waitForSelector('.welcome'); await page.click('[data-a=quickU]'); await page.waitForSelector('.herocard');
+  page.on('dialog', (d) => d.accept()); await page.goto(url); await page.waitForSelector('.welcome'); await page.click('[data-a=quickU]'); await page.waitForSelector('#tour .ttip'); await page.click('#tour [data-a=tourEnd]');
   await page.evaluate(() => { const T = window.__test, U = T.U, C = T.C; const pick = (n) => U.superstars.find((s) => s.name === n); let seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const ids = U.superstars.filter((s) => s.brandId).map((s) => s.id); const star = ['Gunther', 'CM Punk', 'Cody Rhodes', 'Rhea Ripley', 'Jey Uso'].map(pick).filter(Boolean).map((s) => s.id);
     const w0 = U.current;

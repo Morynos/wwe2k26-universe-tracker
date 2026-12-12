@@ -9,7 +9,7 @@ let pass = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pass
   const shot = async (n) => { await page.waitForTimeout(500); await page.screenshot({ path: path.join(SS, n + '.png') }); };
   await page.goto(url); await page.waitForSelector('.welcome');
   ok((await page.innerText('main')).toLowerCase().includes('szybki start'), 'first launch shows welcome with quick start'); await shot('01_powitanie');
-  await page.click('[data-a=quickU]'); await page.waitForSelector('.herocard');
+  await page.click('[data-a=quickU]'); await page.waitForSelector('.herocard'); await page.waitForSelector('#tour .ttip'); ok((await page.innerText('#tour')).includes('1/6'), 'guided tour starts after quick start'); await shot('15_przewodnik'); for (let i = 0; i < 5; i++) await page.click('#tour [data-a=tourNext]'); ok((await page.innerText('#tour')).includes('6/6'), 'tour walks all 6 steps'); await page.click('#tour [data-a=tourEnd]'); ok(!(await page.$('#tour')), 'tour closes');
   const brands = await page.evaluate(() => window.__test.U.brands.map((b) => b.name)); ok(brands.length === 2 && !brands.some((b) => /nxt/i.test(b)), 'quick start = RAW + SmackDown only (' + brands.join(', ') + ')');
   ok((await page.innerText('.herocard')).toLowerCase().includes('wpisz wyniki'), 'Pulpit hero shows next show + WPISZ WYNIKI');
   await page.click('.herocard [data-a=openSlot]'); await page.waitForSelector('#sheet.on'); ok((await page.innerText('#sheet')).includes('Nowa walka'), 'WPISZ WYNIKI opens the new match editor directly');
@@ -45,6 +45,8 @@ let pass = 0; const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); pass
   await page.waitForTimeout(300); ok((await page.innerText('#bkbox')).includes('Ostatnia kopia:') && !(await page.innerText('#bkbox')).includes('jeszcze brak'), 'settings show "Ostatnia kopia" with a backup');
   await page.evaluate(() => { document.querySelector('#bkbox').scrollIntoView(); }); await shot('11_kopie');
   await page.evaluate(() => { window.__test.U.name = 'Zmienione'; }); await page.click('#bkbox [data-a=bkRestore]'); await page.waitForTimeout(300); ok(await page.evaluate(() => window.__test.U.name) !== 'Zmienione', 'one-tap restore from auto backup');
+  // tour replay from settings
+  await page.click('[data-a=tour]'); await page.waitForSelector('#tour .ttip'); ok(true, 'tour can be replayed from Ustawienia'); await page.click('#tour [data-a=tourEnd]'); await page.evaluate((h) => { location.hash = h; }, '#/u/' + id + '/settings'); await page.waitForSelector('#bkbox');
   // help
   await page.click('[data-a=help] >> nth=0'); await page.waitForSelector('.faq'); ok((await page.$$('.faq')).length >= 8, 'Pomoc FAQ available'); await page.click('.faq summary'); await shot('12_pomoc'); await page.click('.shead [data-a=closeSheet]');
   // corrupted storage recovery

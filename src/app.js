@@ -250,7 +250,7 @@ SCR.settings = () => {
     '<h3 class="sec">Kopia zapasowa</h3><div class="card"><p class="small">Kopie automatyczne (niżej) chronią przed pomyłką, ale są w tym samym telefonie. <b>Plik kopii</b> (JSON) to bezpieczna kopia poza aplikacją – zapisz go czasem, a zwłaszcza przed zmianą telefonu. Ten sam plik przenosi dane między telefonem a komputerem (Importuj kopię).</p>' +
     '<button class="btn big primary" data-a="exportU">Eksportuj to uniwersum (JSON)</button>' + (isNative() ? '<button class="btn big" data-a="shareU">Wyślij kopię (Udostępnij)</button>' : '') + '<button class="btn big" data-a="exportAll">Eksportuj wszystkie uniwersa</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button></div>' +
     '<h3 class="sec">Kopie automatyczne</h3><div class="card" id="bkbox"><p class="small muted">Wczytywanie…</p></div>' +
-    '<h3 class="sec">Pomoc</h3><button class="btn" data-a="help">❔ Pomoc i najczęstsze pytania</button><button class="btn ghost" data-a="search">⌕ Szukaj w uniwersum</button>' +
+    '<h3 class="sec">Pomoc</h3><button class="btn" data-a="tour">🧭 Przewodnik po aplikacji</button><button class="btn" data-a="help">❔ Pomoc i najczęstsze pytania</button><button class="btn ghost" data-a="search">⌕ Szukaj w uniwersum</button>' +
     '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><p class="small muted">Dotknij brandu, aby zmienić nazwę, dzień i kolor, wyłączyć gale tygodniowe albo go usunąć.</p><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
     '<h3 class="sec">Premium Live Events</h3><div class="card list">' + U.ples.slice().sort((a, b) => a.month * 10 + a.week - (b.month * 10 + b.week)).map((p) => '<button class="row" data-a="editPle" data-x="' + p.id + '"><span>' + esc(p.name) + '</span><span class="muted small">' + C.MONTHS[p.month] + ', tydz. ' + p.week + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editPle" data-x="">+ Nowa PLE</button>' +
     '<h3 class="sec">Tag teamy i stajnie</h3><div class="card list">' + U.teams.map((g) => '<button class="row" data-a="editTeam" data-x="' + g.id + '"><span>' + esc(g.name) + '</span><span class="muted small">' + g.memberIds.map(nm).map(esc).join(', ') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editTeam" data-x="">+ Nowy team</button>' +
@@ -536,11 +536,30 @@ async function fillBackups() { const el = $('#bkbox'); const list = (await backu
 Object.assign(A, {
   bkNow: async () => { await flush(); await autoBackup(U, true); toast('Kopia zapisana'); fillBackups(); },
   bkRestore: async (at) => { const b = (await backups(U.id)).find((x) => String(x.at) === String(at)); if (!b) return; const snap = JSON.stringify(U); U = C.migrate(JSON.parse(b.data)); changed(); render(); snack('Przywrócono kopię', snap); },
-  quickU: () => { const u = C.newUniverse({ name: 'Moje Universe', seed: true, startMonth: 4 }); const nxt = u.brands.find((b) => /nxt/i.test(b.name)); if (nxt) C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: null }); U = u; recalc(); dirty = true; flush(); haptic(); go('#/u/' + u.id + '/home'); setTimeout(() => toast('Gotowe! Dotknij „Wpisz wyniki”, gdy rozegrasz galę'), 400); },
+  quickU: () => { const u = C.newUniverse({ name: 'Moje Universe', seed: true, startMonth: 4 }); const nxt = u.brands.find((b) => /nxt/i.test(b.name)); if (nxt) C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: null }); U = u; recalc(); dirty = true; flush(); haptic(); go('#/u/' + u.id + '/home'); setTimeout(() => startTour(), 500); },
+  tour: () => { goAfter(base() + '/home'); closeSheet(); go(base() + '/home'); setTimeout(startTour, 400); },
+  tourNext: () => { tourStep++; drawTour(); },
+  tourEnd: () => endTour(),
   help: () => openSheet(() => sh('Pomoc', HELP.map(([q, a]) => '<details class="faq"><summary>' + q + '</summary><p>' + a + '</p></details>').join(''))),
   search: () => { const st = { q: '' }; openSheet(() => sh('Szukaj', '<input id="gq" class="search" type="search" placeholder="Zawodnik, pas, rywalizacja, gala…" value="' + esc(st.q) + '"><div id="gres">' + searchHtml(st.q) + '</div>')); setTimeout(() => { const i = $('#gq'); if (i) { i.focus(); i.oninput = () => { st.q = i.value; $('#gres').innerHTML = searchHtml(i.value); }; } }, 30); },
   gsGo: (h) => { goAfter(h); closeSheet(); }
 });
+const TOUR = [
+  ['.herocard .bigred', 'Wpisz wyniki', 'Po rozegraniu gali w grze dotknij tutaj i dodaj walki. To najważniejszy przycisk.'],
+  ['.crow', 'Mistrzowie', 'Aktualni mistrzowie zmieniają się sami po walkach o pas. Dotknij pasa, by zobaczyć historię.'],
+  ['.top5', 'Ranking i serie', 'Kto wygrywa najczęściej. Zielone W = seria wygranych, czerwone P = seria porażek.'],
+  ['[data-a=search]', 'Szukaj', 'Znajdź zawodnika, pas, rywalizację lub galę z każdego miejsca.'],
+  ['.tabs', 'Menu', 'Kalendarz gal, roster (z draftem), pasy, rywalizacje i pełny ranking.'],
+  ['[aria-label=Ustawienia]', 'Ustawienia', 'Kopie zapasowe, brandy, pomoc – i ten przewodnik, jeśli zechcesz go powtórzyć.']];
+let tourStep = -1;
+function startTour() { tourStep = 0; drawTour(); }
+function endTour() { tourStep = -1; const el = $('#tour'); if (el) el.remove(); }
+function drawTour() { let el = $('#tour'); if (tourStep < 0 || tourStep >= TOUR.length) return endTour();
+  const [sel, t, d] = TOUR[tourStep]; const tg = $(sel); if (!tg) { tourStep++; return drawTour(); }
+  if (tg.scrollIntoView) tg.scrollIntoView({ block: 'center' }); const r = tg.getBoundingClientRect();
+  if (!el) { el = document.createElement('div'); el.id = 'tour'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Przewodnik'); document.body.appendChild(el); }
+  const below = r.top + r.height / 2 < innerHeight / 2; const last = tourStep === TOUR.length - 1;
+  el.innerHTML = '<div class="tring" style="left:' + (r.left - 6) + 'px;top:' + (r.top - 6) + 'px;width:' + (r.width + 12) + 'px;height:' + (r.height + 12) + 'px"></div><div class="ttip" style="' + (below ? 'top:' + Math.min(r.bottom + 14, innerHeight - 200) : 'bottom:' + Math.min(innerHeight - r.top + 14, innerHeight - 200)) + 'px"><div class="lbl">Przewodnik ' + (tourStep + 1) + '/' + TOUR.length + '</div><div class="h2">' + t + '</div><p>' + d + '</p><div class="btnrow"><button class="btn ghost" data-a="tourEnd">' + (last ? 'Zamknij' : 'Pomiń') + '</button>' + (last ? '' : '<button class="btn primary" data-a="tourNext">Dalej ›</button>') + '</div></div>'; }
 const HELP = [
   ['Od czego zacząć?', 'Utwórz uniwersum (najprościej „Szybki start”). Na Pulpicie zobaczysz najbliższą galę – po rozegraniu jej w grze dotknij <b>Wpisz wyniki</b> i dodaj walki.'],
   ['Jak wpisać walkę?', 'Otwórz galę → „+ Dodaj walkę” → wybierz zawodników po obu stronach → dotknij „Wygrał?” przy zwycięzcy → Zapisz. Jeśli walka była o pas, zaznacz go w „Stawka”.'],

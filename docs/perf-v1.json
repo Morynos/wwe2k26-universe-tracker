@@ -2,14 +2,14 @@
  "matches": 2900,
  "cpuThrottle": 4,
  "medianRenderMs": {
-  "home": 43,
-  "cal": 79,
-  "roster": 44,
+  "home": 40,
+  "cal": 94,
+  "roster": 60,
   "titles": 27,
-  "rank": 35,
-  "riv": 6,
-  "s": 22,
+  "rank": 32,
+  "riv": 4,
+  "s": 21,
   "show": 8,
-  "settings": 9
+  "settings": 10
  }
 }

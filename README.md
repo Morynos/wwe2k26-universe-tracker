@@ -20,7 +20,7 @@ Aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyn
 - Nowy wygląd „transmisji sportowej”: tło areny, szklane karty ze złotymi ramkami, karty mistrzów w kolorach brandów z grafiką pasa, TOP 5 z medalami i seriami W/P, świecąca dolna nawigacja z ikonami, nowa ikona aplikacji i ekran startowy.
 - Powitanie + **Szybki start: RAW + SmackDown**; Pulpit „co dalej” z kartą **NASTĘPNA GALA** i przyciskiem **WPISZ WYNIKI** (od razu otwiera nową walkę).
 - **Cofnij** zamiast systemowych okienek (usuwanie walki, gali, wpisów, zwakowanie pasa).
-- **Wyszukiwarka** globalna, sekcja **Pomoc** (FAQ po polsku).
+- **Wyszukiwarka** globalna, sekcja **Pomoc** (FAQ po polsku), **przewodnik** po ekranach (Ustawienia → Przewodnik po aplikacji).
 - **Kopie automatyczne** (5 ostatnich, „Ostatnia kopia: …”, przywracanie jednym dotknięciem), automatyczne odzyskiwanie uszkodzonego zapisu, obsługa braku miejsca.
 - Wibracje (Android) przy zapisie walki i przesunięciu karty w drafcie, ekran ładowania, większe pola dotyku.
 - Wydajność: 5 lat gry (~2900 walk) – każdy ekran renderuje się < 100 ms przy 4× spowolnionym CPU.
