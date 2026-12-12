@@ -1,0 +1,8 @@
+{
+  "appId": "pl.gierek.wwe2k26tracker",
+  "appName": "2K26 Universe Tracker",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#07080c"
+  }
+}

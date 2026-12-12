@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">2K26 Universe Tracker</string>
+    <string name="title_activity_main">2K26 Universe Tracker</string>
+    <string name="package_name">pl.gierek.wwe2k26tracker</string>
+    <string name="custom_url_scheme">pl.gierek.wwe2k26tracker</string>
+</resources>
