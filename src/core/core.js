@@ -223,7 +223,15 @@ export function deleteBrand(u, id, { moveTo = null, titlesTo = null } = {}) {
   u.shows = u.shows.filter((s) => { if (!s.brandIds.includes(id) || s.matches.length) return true; const rest = s.brandIds.filter((x) => x !== id); if (!rest.length) { res.emptyShows++; return false; } s.brandIds = rest; return true; });
   if (u.draft) { // keep a draft in progress consistent
     const d = u.draft; d.targets = d.targets.filter((x) => x !== id);
-    for (const sid of Object.keys(d.assign)) if (d.assign[sid] === id) { delete d.assign[sid]; d.queue.unshift(sid); }
+    for (const sid of Object.keys(d.assign)) if (d.assign[sid] === id) {
+      delete d.assign[sid];
+      if (d.together && (u.teams || []).some((g) => g.memberIds.includes(sid))) { // team card: pull the mates back too so the team stays together
+        const mates = Object.keys(d.assign).filter((x) => x !== sid && (u.teams || []).some((g) => g.memberIds.includes(sid) && g.memberIds.includes(x)));
+        mates.forEach((x) => delete d.assign[x]);
+        d.queue = d.queue.map((k) => (Array.isArray(k) ? k.filter((x) => x !== sid && !mates.includes(x)) : k)).filter((k) => !(Array.isArray(k) && !k.length) && k !== sid);
+        d.queue.unshift(mates.length ? [sid, ...mates] : sid);
+      } else d.queue.unshift(sid);
+    }
     d.hist = d.hist.filter((h) => !(h.t === 'a' && h.brand === id));
     if (!d.targets.length) u.draft = null;
   }

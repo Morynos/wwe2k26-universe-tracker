@@ -1,6 +1,6 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 import * as DBS from './storage.js';
 import { saveJson, shareJson, pickFile, isNative, apk } from './platform.js';
 import * as UP from './core/update.js';
@@ -533,7 +533,8 @@ function draftPool() {
     '<div class="pills wrap">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + '</div>' +
     '<div class="btnrow dpbtns"><button class="btn" data-a="dpAll">Zaznacz widocznych (' + list.length + ')</button><button class="btn ghost" data-a="dpNone">Odznacz widocznych</button></div></div>' +
     '<div class="pad"><div class="card"><div class="lbl">Rostery w drafcie (kierunki przesuwania)</div><div class="pills wrap">' + U.brands.map((b) => '<button class="pill ' + (f.targets.has(b.id) ? 'on' : '') + '" style="' + (f.targets.has(b.id) ? '' : 'border-color:' + b.color) + '" data-a="dpT" data-x="' + b.id + '">' + esc(b.name) + '</button>').join('') + '</div>' +
-    '<div class="lbl">Kolejność kart</div><div class="pills wrap">' + fb('order', 'random', 'Losowa') + fb('order', 'alpha', 'Alfabetyczna') + '</div></div>' +
+    '<div class="lbl">Kolejność kart</div><div class="pills wrap">' + fb('order', 'random', 'Losowa') + fb('order', 'alpha', 'Alfabetyczna') + '</div>' +
+    '<label class="chk"><input type="checkbox" data-a-change="dpTogether" ' + (f.together ? 'checked' : '') + '> Tag teamy jako jedna karta</label>' + (f.together ? '<div class="small muted" style="margin:-6px 0 4px">Członkowie tego samego teamu, którzy są w puli, trafiają na jedną kartę i do tego samego rosteru.</div>' : '') + '</div>' +
     (U.lastDraft ? '<button class="btn ghost" data-a="dRevert">↶ Cofnij ostatni draft (' + U.lastDraft.moves.length + ' zawodników)</button>' : '') +
     '<div class="muted small">' + list.length + ' widocznych · wybrano ' + f.sel.size + '</div><div class="card list">' +
     list.map((s) => { const b = brand(s.brandId); return '<button class="row srow" data-a="dpTog" data-x="' + s.id + '"><span class="cb ' + (f.sel.has(s.id) ? 'on' : '') + '">✓</span><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + ' · ' + (b ? esc(b.name) : 'wolny agent') + '</span></span></button>'; }).join('') + '</div></div>' +
@@ -541,17 +542,38 @@ function draftPool() {
   return shell('Draft – wybór puli', html, { back: true, tab: 'roster', sub: 'Runda 1 z 2' });
 }
 function draftPlay(d) {
-  const id = D.current(d); const s = sup(id); const pr = D.progress(d); const cnt = D.counts(d); const n = d.targets.length; const cb = brand(s.brandId);
+  const key = D.current(d); const ids = D.cardIds(key); const members = ids.map(sup).filter(Boolean); const s = members[0]; const team = D.cardTeam(U, key);
+  const pr = D.progress(d); const cnt = D.counts(d); const n = d.targets.length; const cb = brand(s.brandId);
   const dirs = ['left', 'right', 'up', 'down']; const arrows = { left: '←', right: '→', up: '↑', down: '↓' };
-  const zone = (bid, i) => { const z = n <= 4 ? dirs[i] : 'grid'; return '<button class="dz dz-' + z + '" style="--c:' + bcol(bid) + '" data-a="dAssign" data-x="' + bid + '" data-bid="' + bid + '"><span class="dza">' + (n <= 4 ? arrows[z] : '') + '</span><span class="dzn">' + esc((brand(bid) || {}).name) + '</span><span class="dn">' + (cnt[bid] || 0) + '</span></button>'; };
-  const card = '<div class="dcardwrap"><div class="dcard back"></div><div class="dcard" id="dcard" style="--c:' + bcol(s.brandId) + '"><div class="dname">' + esc(s.name) + '</div><div class="dsub">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</div><div class="dsub">Obecnie: ' + (cb ? '<span class="bchip" style="--c:' + cb.color + '">' + esc(cb.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">wolny agent</span>') + '</div><div class="dhint">' + (n <= 4 ? 'przesuń w stronę rosteru' : 'wybierz roster poniżej') + '</div></div></div>';
+  const zone = (bid, i) => { const z = n <= 4 ? dirs[i] : 'grid'; return '<button class="dz dz-' + z + '" style="--c:' + bcol(bid) + '" data-a="dAssign" data-x="' + bid + '" data-bid="' + bid + '"><span class="dlist" data-a="dRoster" data-x="' + bid + '" role="button" aria-label="Kto jest na ' + esc((brand(bid) || {}).name || '') + '">☰</span><span class="dza">' + (n <= 4 ? arrows[z] : '') + '</span><span class="dzn">' + esc((brand(bid) || {}).name) + '</span><span class="dn">' + (cnt[bid] || 0) + '</span></button>'; };
+  const bchipOf = (bid, label) => { const b = brand(bid); return '<span class="bchip" style="--c:' + (b ? b.color : '#6b7280') + '">' + esc(label || (b ? (b.short || b.name) : 'wolny agent')) + '</span>'; };
+  const partnerRow = (p) => {
+    const info = D.partnerInfo(U, d, p.s.id, ids); if (!info) return '';
+    let where = '', cls = '';
+    if (info.state === 'drafted') { where = '→ ' + bchipOf(info.brand) + ' <span class="ptag">w tym drafcie</span>'; cls = 'pd'; }
+    else if (info.state === 'card') { where = '<span class="ptag same">razem na tej karcie</span>'; cls = 'pc'; }
+    else if (info.state === 'queue') { where = '<span class="ptag">jeszcze w kolejce</span>'; }
+    else if (info.state === 'gone') { where = '<span class="ptag">zwolniony</span>'; }
+    else { where = bchipOf(info.brand) + ' <span class="ptag">poza pulą</span>'; }
+    return '<div class="prow ' + cls + '"><span class="pn">' + esc(p.s.name) + '</span><span class="pw">' + where + '</span></div>';
+  };
+  const partners = []; const seen = new Set(ids);
+  for (const m of members) for (const t of D.teammates(U, m.id)) if (!seen.has(t.s.id)) { seen.add(t.s.id); partners.push(t); }
+  const teamsOf = [...new Set(members.flatMap((m) => U.teams.filter((g) => g.memberIds.includes(m.id)).map((g) => g.name)))];
+  let partnersHtml = '';
+  if (members.length > 1) partnersHtml = '<div class="partners team"><div class="plbl">Karta teamu' + (team ? ' · ' + esc(team.name) : '') + '</div>' + members.map((m) => '<div class="prow pc"><span class="pn">' + esc(m.name) + '</span><span class="pw">' + (m.gender === 'f' ? 'K' : 'M') + '</span></div>').join('') + (partners.length ? '<div class="plbl">Inni z teamu</div>' + partners.map(partnerRow).join('') : '') + '</div>';
+  else if (partners.length) partnersHtml = '<div class="partners"><div class="plbl">Partnerzy' + (teamsOf.length ? ' · ' + teamsOf.map(esc).join(', ') : '') + '</div>' + partners.map(partnerRow).join('') + '</div>';
+  const title = members.length > 1 ? esc(team ? team.name : members.map((m) => m.name).join(' & ')) : esc(s.name);
+  const sub = members.length > 1 ? '<div class="dsub">' + members.map((m) => esc(m.name)).join(' · ') + '</div>' : '<div class="dsub">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</div>';
+  const brandLine = members.length > 1 ? [...new Set(members.map((m) => (brand(m.brandId) || { name: 'wolny agent' }).name))].join(' / ') : null;
+  const card = '<div class="dcardwrap"><div class="dcard back"></div><div class="dcard ' + (members.length > 1 ? 'teamcard' : '') + '" id="dcard" style="--c:' + bcol(s.brandId) + '"><div class="dname">' + title + '</div>' + sub + '<div class="dsub">Obecnie: ' + (members.length > 1 ? esc(brandLine) : (cb ? '<span class="bchip" style="--c:' + cb.color + '">' + esc(cb.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">wolny agent</span>')) + '</div>' + partnersHtml + '<div class="dhint">' + (n <= 4 ? 'przesuń w stronę rosteru' : 'wybierz roster poniżej') + '</div></div></div>';
   const stage = n <= 4 ? '<div class="dstage' + (n >= 3 ? ' up' : '') + (n >= 4 ? ' down' : '') + '">' + d.targets.map(zone).join('') + card + '</div>' : '<div class="dstage many">' + card + '<div class="dgrid">' + d.targets.map(zone).join('') + '</div></div>';
   const html = '<div class="dscr"><div class="dprog"><div class="pb"><i style="width:' + Math.round(pr.done * 100 / Math.max(1, pr.total)) + '%"></i></div><b id="dcount">' + pr.done + '/' + pr.total + '</b></div>' + stage +
-    '<div class="dact"><button class="btn" data-a="dUndo" ' + (d.hist.length ? '' : 'disabled') + '>↶ Cofnij</button><button class="btn" data-a="dSkip" ' + (d.queue.length > 1 ? '' : 'disabled') + '>Pomiń</button><button class="btn ghost" data-a="dFinish">Zakończ</button></div></div>';
-  return shell('Draft', html, { back: true, tab: 'roster', sub: 'Runda 2 z 2 · zostało ' + d.queue.length, cls: 'nopad' });
+    '<div class="dact"><button class="btn" data-a="dRosters">☰ Rostery</button><button class="btn" data-a="dUndo" ' + (d.hist.length ? '' : 'disabled') + '>↶ Cofnij</button><button class="btn" data-a="dSkip" ' + (d.queue.length > 1 ? '' : 'disabled') + '>Pomiń</button><button class="btn ghost" data-a="dFinish">Zakończ</button></div></div>';
+  return shell('Draft', html, { back: true, tab: 'roster', sub: 'Runda 2 z 2 · zostało ' + D.queueLen(d), cls: 'nopad' });
 }
 function draftSummary(d) {
-  const cnt = D.counts(d); const left = d.queue.map(sup).filter(Boolean);
+  const cnt = D.counts(d); const left = d.queue.flatMap((k) => D.cardIds(k)).map(sup).filter(Boolean);
   const html = '<div class="pad"><div class="card"><div class="h3">Podsumowanie draftu</div><div class="small muted">Przydzielono ' + D.progress(d).done + ' z ' + d.pool.length + ' zawodników.' + (left.length ? ' Nieprzydzielonych: ' + left.length + ' – zostają bez zmian.' : '') + ' Dotknij nazwiska, aby zmienić roster.</div></div>' +
     d.targets.map((bid) => { const ids = d.pool.filter((x) => d.assign[x] === bid).map(sup).filter(Boolean).sort((p, q) => p.name.localeCompare(q.name)); const b = brand(bid); return '<h3 class="sec" style="color:' + b.color + '">' + esc(b.name) + ' (' + (cnt[bid] || 0) + ')</h3>' + (ids.length ? '<div class="card list">' + ids.map((s) => { const from = brand(s.brandId); return '<button class="row" data-a="dRe" data-x="' + s.id + '"><span>' + esc(s.name) + '</span><span class="muted small">' + (s.brandId === bid ? 'bez zmian' : 'z: ' + (from ? esc(from.name) : 'wolny agent')) + '</span></button>'; }).join('') + '</div>' : '<div class="empty small">Nikt.</div>'); }).join('') +
     (left.length ? '<h3 class="sec">Nieprzydzielone (' + left.length + ')</h3><div class="card list">' + left.map((s) => '<div class="row"><span>' + esc(s.name) + '</span><span class="muted small">bez zmian</span></div>').join('') + '</div>' : '') +
@@ -560,6 +582,7 @@ function draftSummary(d) {
 }
 SCR.draft = () => { const d = U.draft; if (!d) return draftPool(); if (d.step === 'summary') return draftSummary(d); if (!D.current(d)) { d.step = 'summary'; return draftSummary(d); } return draftPlay(d); };
 Object.assign(A, {
+  dpTogether: (el) => { view.dp.together = el.checked; render(); },
   dpf: (x) => { const [k, v] = x.split('|'); view.dp[k] = v; render(); },
   dpq: (el) => { view.dp.q = el.value; const pos = el.selectionStart; render(); const i = $('.search'); i.focus(); i.setSelectionRange(pos, pos); },
   dpTog: (id) => { const s = view.dp.sel; s.has(id) ? s.delete(id) : s.add(id); render(); },
@@ -567,10 +590,10 @@ Object.assign(A, {
   dpNone: () => { dpVisible().forEach((s) => view.dp.sel.delete(s.id)); render(); },
   dpT: (id) => { const t = view.dp.targets; t.has(id) ? t.delete(id) : t.add(id); render(); },
   dpGo: () => { const f = view.dp; if (!f.sel.size) { toast('Zaznacz zawodników do draftu'); return; } if (f.targets.size < 2) { toast('Wybierz co najmniej 2 rostery'); return; }
-    U.draft = D.startDraft(U, [...f.sel], { targets: U.brands.map((b) => b.id).filter((id) => f.targets.has(id)), order: f.order }); view.dp = null; saveDraft(); render(); },
+    U.draft = D.startDraft(U, [...f.sel], { targets: U.brands.map((b) => b.id).filter((id) => f.targets.has(id)), order: f.order, together: !!f.together }); view.dp = null; saveDraft(); render(); },
   dUndo: () => { if (dbusy) return; D.undo(U.draft); saveDraft(); render(); },
   dSkip: () => { if (dbusy) return; if (D.skip(U.draft)) { saveDraft(); render(); } },
-  dFinish: () => { const d = U.draft; if (d.queue.length && !confirm('Zostało ' + d.queue.length + ' nieprzydzielonych zawodników – zostaną bez zmian. Przejść do podsumowania?')) return; d.step = 'summary'; saveDraft(); render(); },
+  dFinish: () => { const d = U.draft; if (d.queue.length && !confirm('Zostało ' + D.queueLen(d) + ' nieprzydzielonych zawodników – zostaną bez zmian. Przejść do podsumowania?')) return; d.step = 'summary'; saveDraft(); render(); },
   dBack: () => { const d = U.draft; if (!d.queue.length) D.undo(d); d.step = 'draft'; saveDraft(); render(); },
   dAssign: (bid) => flingCard(bid),
   dRe: (id) => { const d = U.draft; openSheet(() => sh('Roster: ' + esc(nm(id)), '<div class="card list">' + d.targets.map((bid) => '<button class="row ' + (d.assign[id] === bid ? 'selected' : '') + '" data-a="dRePick" data-x="' + id + '|' + bid + '"><span><span class="dot" style="--c:' + bcol(bid) + '"></span>' + esc(brand(bid).name) + '</span>' + (d.assign[id] === bid ? '<span class="hot">✓</span>' : '') + '</button>').join('') + '</div>')); },
@@ -615,6 +638,34 @@ document.addEventListener('keydown', (e) => { // desktop: arrow keys, Ctrl+Z
   const m = { ArrowLeft: [-200, 0], ArrowRight: [200, 0], ArrowUp: [0, -200], ArrowDown: [0, 200] }[e.key];
   if (m) { const t = D.dirTarget(U.draft.targets, m[0], m[1], 10); if (t) { e.preventDefault(); flingCard(t.brandId); } } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); A.dUndo(); }
 });
+
+
+// roster overview sheet: who is already on each roster in this draft
+let drs = null; // {tab, q, outside}
+function openRosters(tab) {
+  const d = U.draft; if (!d) return; drs = { tab: tab && d.targets.includes(tab) ? tab : d.targets[0], q: '', outside: true };
+  openSheet(rostersSheet);
+}
+function rostersSheet() {
+  const d = U && U.draft; if (!d) return sh('Rostery', '<div class="empty">Draft jest zakończony.</div>');
+  const q = drs.q.trim().toLowerCase(); const cnt = D.counts(d); const b = brand(drs.tab);
+  const L = D.rosterList(U, d, drs.tab, { outside: drs.outside });
+  const hit = (s) => !q || s.name.toLowerCase().includes(q);
+  const teamOf = (s) => U.teams.filter((g) => g.memberIds.includes(s.id)).map((g) => g.name).join(', ');
+  const row = (s, drafted) => '<div class="row"><span class="nmw"><b>' + esc(s.name) + '</b>' + (teamOf(s) ? '<span class="muted small">' + esc(teamOf(s)) + '</span>' : '') + '</span>' + (drafted ? '<span class="tag">w tym drafcie</span>' : '<span class="muted small">spoza puli</span>') + '</div>';
+  const dr = L.drafted.filter(hit), ex = L.existing.filter(hit);
+  const body = '<div class="pills wrap rtabs">' + d.targets.map((bid) => '<button class="pill ' + (drs.tab === bid ? 'on' : '') + '" data-a="drTab" data-x="' + bid + '" style="' + (drs.tab === bid ? '' : 'border-color:' + bcol(bid)) + '">' + esc((brand(bid) || {}).name) + ' · ' + (cnt[bid] || 0) + '</button>').join('') + '</div>' +
+    '<input class="search" id="drq" placeholder="Szukaj zawodnika…" value="' + esc(drs.q) + '" data-a-input="drq">' +
+    '<h3 class="sec" style="color:' + b.color + '">' + esc(b.name) + ' – przydzieleni w tym drafcie (' + L.drafted.length + ')</h3>' + (dr.length ? '<div class="card list">' + dr.map((s) => row(s, true)).join('') + '</div>' : '<div class="empty small">' + (q ? 'Brak wyników.' : 'Jeszcze nikt.') + '</div>') +
+    (drs.outside ? '<h3 class="sec">' + esc(b.name) + ' – obecni członkowie spoza puli (' + L.existing.length + ')</h3>' + (ex.length ? '<div class="card list">' + ex.map((s) => row(s, false)).join('') + '</div>' : '<div class="empty small">' + (q ? 'Brak wyników.' : 'Brak.') + '</div>') : '') +
+    '<label class="chk"><input type="checkbox" data-a-change="drOut" ' + (drs.outside ? 'checked' : '') + '> Pokaż obecnych członków spoza puli</label>';
+  return sh('Rostery w drafcie', body, '<button class="btn big" data-a="closeSheet">Zamknij</button>');
+}
+A.dRosters = () => { if (!dbusy) openRosters(); };
+A.dRoster = (bid) => { if (!dbusy) openRosters(bid); };
+A.drTab = (bid) => { drs.tab = bid; drawSheet(); };
+A.drOut = (el) => { drs.outside = el.checked; drawSheet(); };
+A.drq = (el) => { drs.q = el.value; drawSheet(); const i = $('#drq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } };
 
 // ---------- updater (GitHub Releases) ----------
 let upd = null; // {rel, state:'idle'|'perm'|'dl'|'inst'|'err', pct, msg}

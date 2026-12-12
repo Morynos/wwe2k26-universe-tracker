@@ -203,3 +203,52 @@ test('draft: apply is one undoable batch; leftovers unchanged; deleting a brand 
   const d2 = D.startDraft(u, ids, { targets: [raw, sd, nxt], order: 'alpha' }); u.draft = d2; D.assign(d2, nxt); D.assign(d2, raw);
   C.deleteBrand(u, nxt, {}); assert.deepEqual(u.draft.targets, [raw, sd]); assert.equal(Object.values(u.draft.assign).includes(nxt), false); assert.equal(u.draft.queue.length, 4);
 });
+
+test('v0.4: partner info states (drafted in this draft / queue / outside pool) and teammates', () => {
+  const { u } = mk(); const s = (n) => u.superstars.find((x) => x.name === n).id;
+  const jey = s('Jey Uso'), jim = s('Jimmy Uso'), punk = s('CM Punk');
+  assert.deepEqual(D.teammates(u, jim).map((x) => [x.s.name, x.team.name]), [['Jey Uso', 'The Usos']]);
+  const [raw, sd] = u.brands.map((b) => b.id);
+  const d = D.startDraft(u, [jey, jim, punk], { targets: [raw, sd], order: 'alpha' });
+  assert.equal(D.partnerInfo(u, d, jey).state, 'queue');
+  d.queue = [jey, ...d.queue.filter((x) => x !== jey)]; assert.ok(D.assign(d, raw));
+  const p = D.partnerInfo(u, d, jey); assert.equal(p.state, 'drafted'); assert.equal(p.brand, raw);
+  D.undo(d); assert.equal(D.partnerInfo(u, d, jey).state, 'queue');
+  const out = u.superstars.find((x) => x.name === 'Xavier Woods'); const d2 = D.startDraft(u, [s('Kofi Kingston')], { targets: [raw, sd] });
+  const o = D.partnerInfo(u, d2, out.id); assert.equal(o.state, 'out'); assert.equal(o.brand, out.brandId);
+  assert.equal(D.partnerInfo(u, d2, s('Kofi Kingston'), [s('Kofi Kingston')]).state, 'card');
+});
+test('v0.4: team cards – members drafted together, undo/skip move the whole card, counts are per wrestler', () => {
+  const { u } = mk(); const s = (n) => u.superstars.find((x) => x.name === n).id; const [raw, sd] = u.brands.map((b) => b.id);
+  const pool = ['Jey Uso', 'Jimmy Uso', 'CM Punk', 'Kofi Kingston', 'Xavier Woods', 'Gunther'].map(s);
+  const d = D.startDraft(u, pool, { targets: [raw, sd], order: 'alpha', together: true });
+  assert.equal(d.together, true); assert.equal(d.pool.length, 6); assert.equal(d.queue.length, 4, '4 cards: 2 teams + 2 singles');
+  assert.ok(d.queue.some((k) => Array.isArray(k) && k.length === 2));
+  const teamCard = d.queue.find((k) => Array.isArray(k)); assert.equal(D.cardTeam(u, teamCard).name === 'The Usos' || D.cardTeam(u, teamCard).name === 'The New Day', true);
+  // skip moves the whole card
+  const head = JSON.stringify(d.queue[0]); assert.ok(D.skip(d)); assert.equal(JSON.stringify(d.queue[d.queue.length - 1]), head); assert.ok(D.undo(d)); assert.equal(JSON.stringify(d.queue[0]), head);
+  // put a team card first and assign it
+  d.queue = d.queue.filter((k) => Array.isArray(k)).concat(d.queue.filter((k) => !Array.isArray(k)));
+  const ids = d.queue[0].slice(); assert.ok(D.assign(d, sd));
+  assert.ok(ids.every((id) => d.assign[id] === sd)); assert.equal(D.progress(d).done, 2); assert.equal(D.counts(d)[sd], 2); assert.equal(D.queueLen(d), 4);
+  assert.ok(D.undo(d)); assert.ok(ids.every((id) => !(id in d.assign))); assert.deepEqual(d.queue[0], ids); assert.equal(D.progress(d).done, 0);
+  // not together -> plain cards
+  const d2 = D.startDraft(u, pool, { targets: [raw, sd], order: 'alpha' }); assert.equal(d2.queue.length, 6); assert.ok(d2.queue.every((k) => typeof k === 'string'));
+  // a single member of a team in the pool stays a single card
+  const d3 = D.startDraft(u, [s('Jey Uso'), s('CM Punk')], { targets: [raw, sd], together: true }); assert.equal(d3.queue.length, 2); assert.ok(d3.queue.every((k) => typeof k === 'string'));
+});
+test('v0.4: rosterList returns drafted wrestlers and existing members outside the pool', () => {
+  const { u } = mk(); const s = (n) => u.superstars.find((x) => x.name === n).id; const raw = u.brands[0].id; const sd = u.brands[1].id;
+  const d = D.startDraft(u, [s('CM Punk'), s('Gunther')], { targets: [raw, sd], order: 'alpha' }); assert.equal(D.current(d), s('CM Punk')); D.assign(d, raw);
+  const L = D.rosterList(u, d, raw); assert.deepEqual(L.drafted.map((x) => x.name), ['CM Punk']);
+  assert.ok(L.existing.length > 5); assert.ok(L.existing.every((x) => x.brandId === raw && !d.pool.includes(x.id)));
+  assert.equal(D.rosterList(u, d, raw, { outside: false }).existing.length, 0);
+});
+test('v0.4: deleting a roster mid team-card draft returns the whole team card to the queue', () => {
+  const { u } = mk(); const s = (n) => u.superstars.find((x) => x.name === n).id; const [raw, sd, nxt] = u.brands.map((b) => b.id);
+  const d = D.startDraft(u, ['Jey Uso', 'Jimmy Uso', 'CM Punk'].map(s), { targets: [raw, sd, nxt], order: 'alpha', together: true }); u.draft = d;
+  d.queue = d.queue.filter((k) => Array.isArray(k)).concat(d.queue.filter((k) => !Array.isArray(k))); D.assign(d, nxt);
+  C.deleteBrand(u, nxt, {});
+  assert.equal(u.draft.targets.includes(nxt), false); assert.equal(Object.keys(u.draft.assign).length, 0);
+  const back = u.draft.queue.find((k) => Array.isArray(k)); assert.ok(back && back.length === 2, 'team card restored');
+});

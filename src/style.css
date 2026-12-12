@@ -138,3 +138,23 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 .btn.dangerfill{background:linear-gradient(180deg,#d1182f,#8f0f20);border-color:#ff4b5e;color:#fff}.delinfo ul{margin:6px 0 0;padding-left:18px}.delinfo li{margin:4px 0}
 
 .dstage{grid-template-columns:92px 1fr 92px}.dz-left .dzn,.dz-right .dzn{font-size:11px;letter-spacing:.02em;max-width:100%}
+
+/* v0.4 */
+.partners{width:100%;margin-top:6px;border-top:1px solid #ffffff1a;padding-top:6px;display:flex;flex-direction:column;gap:4px;max-height:46%;overflow:auto;touch-action:pan-y}
+.plbl{font:600 11px BarlowC,Oswald;letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:6px;background:#ffffff0a;border-radius:10px;padding:6px 8px;text-align:left}
+.prow.pd{background:#ffffff14;border:1px solid #ffffff26}
+.pn{font:600 15px Oswald;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pw{display:flex;align-items:center;gap:4px;flex:none;font-size:13px}
+.ptag{font:600 11px BarlowC,Oswald;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
+.ptag.same{color:#9fb3d9}
+.dcard.teamcard{border-style:double;border-width:5px}
+.dlist{position:absolute;top:3px;right:3px;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:9px;background:#ffffff14;font-size:15px;color:#dfe5f0;z-index:2}
+.dz{position:relative}
+.dz-up .dlist,.dz-down .dlist,.dgrid .dz .dlist{top:50%;margin-top:-15px;right:8px}
+.dact .btn{padding-left:4px;padding-right:4px;font-size:14px}
+
+.prow{flex-wrap:wrap;row-gap:3px}
+.pn{white-space:normal;overflow:visible;text-overflow:clip;flex:1 1 auto;line-height:1.1}
+.pw{flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.partners{max-height:52%}
