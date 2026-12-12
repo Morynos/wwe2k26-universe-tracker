@@ -1,9 +1,10 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 import * as DBS from './storage.js';
 import { saveJson, shareJson, pickFile, isNative, apk } from './platform.js';
 import * as UP from './core/update.js';
+import * as D from './core/draft.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +28,7 @@ window.addEventListener('pagehide', flush);
 
 // ---------- helpers ----------
 const sup = (id) => U.superstars.find((s) => s.id === id);
-const brand = (id) => U.brands.find((b) => b.id === id);
+const brand = (id) => U.brands.find((b) => b.id === id) || (U.retired || []).find((b) => b.id === id); // retired brands keep old shows readable
 const title = (id) => U.titles.find((t) => t.id === id);
 const nm = (id) => (sup(id) || { name: '?' }).name;
 const holdersName = (ids) => { const t = U.teams.find((g) => g.memberIds.length === ids.length && ids.every((i) => g.memberIds.includes(i))); return t ? t.name + ' <small>(' + ids.map(nm).map(esc).join(' & ') + ')</small>' : ids.map(nm).map(esc).join(' & '); };
@@ -62,7 +63,7 @@ function shell(title, body, opts = {}) {
   return '<header class="top" style="--c:' + (opts.color || 'var(--accent)') + '">' + (opts.back ? '<button class="ib" data-a="back" aria-label="Wstecz">‹</button>' : '<button class="ib logo" data-a="nav" data-x="#/">2K26</button>') +
     '<div class="tt"><div class="t1">' + title + '</div>' + (opts.sub ? '<div class="t2">' + opts.sub + '</div>' : '') + '</div>' +
     (opts.right || '<button class="ib" data-a="nav" data-x="' + base() + '/settings" aria-label="Ustawienia">⚙</button>') + '<span id="saved">✓</span></header>' +
-    '<main class="scr">' + body + '</main>' +
+    '<main class="scr ' + (opts.cls || '') + '">' + body + '</main>' +
     '<nav class="tabs">' + tabs.map(([k, l, i]) => '<button class="' + (tab === k ? 'on' : '') + '" data-a="nav" data-x="' + base() + '/' + k + '"><b>' + i + '</b><span>' + l + '</span></button>').join('') + '</nav>';
 }
 
@@ -135,7 +136,7 @@ SCR.roster = () => {
   const html = '<div class="sticky pad"><input class="search" data-a-input="rq" placeholder="Szukaj zawodnika…" value="' + esc(f.q) + '">' +
     '<div class="pills">' + fb('brand', 'all', 'Wszyscy') + U.brands.map((b) => fb('brand', b.id, esc(b.name))).join('') + fb('brand', 'fa', 'Bez brandu') + '</div>' +
     '<div class="pills">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + ' ' + fb('st', 'active', 'Aktywni') + fb('st', 'injured', 'Kontuzja') + fb('st', 'legend', 'Legendy') + fb('st', 'released', 'Zwolnieni') + fb('st', 'all', 'Każdy') + '</div></div>' +
-    '<div class="pad"><div class="muted small">' + list.length + ' zawodników' + (sel ? ' · zaznaczono ' + sel.size : '') + '</div><div class="card list">' +
+    '<div class="pad"><button class="btn draftbtn" data-a="nav" data-x="' + base() + '/draft">🎲 Draft rosterów' + (U.draft ? ' (w toku: ' + D.progress(U.draft).done + '/' + D.progress(U.draft).total + ')' : '') + '</button>' + (U.lastDraft ? '<button class="btn ghost" data-a="dRevert">↶ Cofnij ostatni draft (' + U.lastDraft.moves.length + ')</button>' : '') + '<div class="muted small">' + list.length + ' zawodników' + (sel ? ' · zaznaczono ' + sel.size : '') + '</div><div class="card list">' +
     list.map((s) => { const r = rec(s.id); const b = brand(s.brandId); return '<button class="row srow ' + (sel && sel.has(s.id) ? 'selected' : '') + '" data-a="' + (sel ? 'toggleSel' : 'nav') + '" data-x="' + (sel ? s.id : base() + '/s/' + s.id) + '"><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.alignment === 'heel' ? 'Heel' : 'Face') + (s.status !== 'active' ? ' · ' + stLabel(s.status) : '') + '</span></span><span class="rec">' + r.w + '-' + r.l + '-' + r.d + (r.streak ? ' <b class="' + (r.streak[0] === 'W' ? 'hot' : 'cold') + '">' + r.streak + '</b>' : '') + '</span></button>'; }).join('') + '</div></div>' +
     (sel ? '<div class="bulk"><button class="btn" data-a="selAll">Zaznacz widocznych</button><button class="btn primary" data-a="bulkMove">Przenieś (' + sel.size + ')</button><button class="btn ghost" data-a="selOff">Anuluj</button></div>' : '<button class="fab" data-a="editSup" data-x="">+</button>');
   return shell('Roster', html, { tab: 'roster', right: '<button class="ib" data-a="selOn" aria-label="Zaznacz">' + (sel ? '✕' : '☑') + '</button>' });
@@ -222,7 +223,7 @@ SCR.settings = () => {
     '<div class="card"><div class="h3">Bieżąca data</div><div>' + C.weekLabel(U.current) + '</div><div class="btnrow"><button class="btn" data-a="week" data-x="-1">‹ Tydzień</button><button class="btn" data-a="week" data-x="1">Tydzień ›</button></div></div>' +
     '<h3 class="sec">Kopia zapasowa</h3><div class="card"><p class="small">Dane są tylko na tym urządzeniu (magazyn: <b>' + DBS.mode + '</b>). Plik JSON to Twoja bezpieczna kopia – rób go często. Ten sam plik przenosi dane między telefonem a komputerem.</p>' +
     '<button class="btn big primary" data-a="exportU">Eksportuj to uniwersum (JSON)</button>' + (isNative() ? '<button class="btn big" data-a="shareU">Wyślij kopię (Udostępnij)</button>' : '') + '<button class="btn big" data-a="exportAll">Eksportuj wszystkie uniwersa</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button></div>' +
-    '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
+    '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><p class="small muted">Dotknij brandu, aby zmienić nazwę, dzień i kolor, wyłączyć gale tygodniowe albo go usunąć.</p><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
     '<h3 class="sec">Premium Live Events</h3><div class="card list">' + U.ples.slice().sort((a, b) => a.month * 10 + a.week - (b.month * 10 + b.week)).map((p) => '<button class="row" data-a="editPle" data-x="' + p.id + '"><span>' + esc(p.name) + '</span><span class="muted small">' + C.MONTHS[p.month] + ', tydz. ' + p.week + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editPle" data-x="">+ Nowa PLE</button>' +
     '<h3 class="sec">Tag teamy i stajnie</h3><div class="card list">' + U.teams.map((g) => '<button class="row" data-a="editTeam" data-x="' + g.id + '"><span>' + esc(g.name) + '</span><span class="muted small">' + g.memberIds.map(nm).map(esc).join(', ') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editTeam" data-x="">+ Nowy team</button>' +
     '<h3 class="sec">Aktualizacje</h3><div class="card"><div>Wersja aplikacji: <b>' + VERSION + '</b></div><p class="small muted">Aplikacja sama sprawdza GitHub raz dziennie. Aktualizacja instaluje się na istniejącą aplikację i nie kasuje danych.</p><button class="btn big" data-a="chkUpd">Sprawdź aktualizacje</button></div>' +
@@ -239,7 +240,7 @@ async function render() {
     await openUniverse(h[1]); if (!U) { go('#/'); return; }
     const scr = h[2] || 'home'; const p = h.slice(3);
     if (view.scr !== scr + p.join()) { view.scr = scr + p.join(); if (scr !== 'roster') view.sel = null; if (scr === 'sup') {} }
-    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, rank: SCR.rank, settings: SCR.settings }[scr] || SCR.home)(p);
+    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, rank: SCR.rank, draft: SCR.draft, settings: SCR.settings }[scr] || SCR.home)(p);
   } else { await flush(); if (!pendingGo) U = null; html = SCR.universes(); }
   const app = $('#app'); const sc = $('.scr', app); const y = sc && app.dataset.k === location.hash ? sc.scrollTop : 0;
   app.innerHTML = html; app.dataset.k = location.hash; const nsc = $('.scr', app); if (nsc) nsc.scrollTop = y;
@@ -466,7 +467,9 @@ Object.assign(A, {
   editBrand: (id) => { const b = id ? brand(id) : { name: '', short: '', color: '#8b5cf6', dow: 2, weekly: true };
     form(id ? 'Edytuj brand' : 'Nowy brand', [{ k: 'name', label: 'Nazwa gali' }, { k: 'short', label: 'Skrót (np. RAW)' }, { k: 'color', label: 'Kolor', type: 'color' }, { k: 'weekly', label: 'Gala co tydzień', type: 'select', opts: [['true', 'Tak'], ['false', 'Nie']] }, { k: 'dow', label: 'Dzień gali', type: 'select', opts: C.DAYS.map((x, i) => [i, x]) }], { ...b, weekly: String(b.weekly) }, (d) => {
       if (!d.name) return 'Podaj nazwę'; const o = { name: d.name, short: d.short || d.name.slice(0, 3).toUpperCase(), color: d.color, weekly: d.weekly === 'true', dow: +d.dow }; if (id) Object.assign(b, o); else U.brands.push({ id: C.uid('b'), ...o });
-    }, id && (() => { U.brands = U.brands.filter((x) => x.id !== id); U.superstars.forEach((s) => { if (s.brandId === id) s.brandId = null; }); })); },
+    }, id && (() => {}));
+    if (id) A.fDel = () => A.delBrand(id);
+  },
   editPle: (id) => { const p = id ? U.ples.find((x) => x.id === id) : { name: '', month: 0, week: 4, dow: 5, brandIds: U.brands.map((b) => b.id) };
     form(id ? 'Edytuj PLE' : 'Nowa PLE', [{ k: 'name', label: 'Nazwa' }, { k: 'month', label: 'Miesiąc (co roku)', type: 'select', opts: C.MONTHS.map((m, i) => [i, m]) }, { k: 'week', label: 'Tydzień', type: 'select', opts: [1, 2, 3, 4].map((w) => [w, 'Tydzień ' + w]) }, { k: 'dow', label: 'Dzień', type: 'select', opts: C.DAYS.map((x, i) => [i, x]) }, { k: 'brand', label: 'Brandy', type: 'select', opts: [['', 'Wszystkie'], ...U.brands.map((b) => [b.id, 'Tylko ' + b.name])] }], { ...p, brand: p.brandIds.length === 1 ? p.brandIds[0] : '' }, (d) => {
       if (!d.name) return 'Podaj nazwę'; const o = { name: d.name, month: +d.month, week: +d.week, dow: +d.dow, brandIds: d.brand ? [d.brand] : U.brands.map((b) => b.id) }; if (id) Object.assign(p, o); else U.ples.push({ id: C.uid('p'), ...o });
@@ -495,7 +498,123 @@ async function importText(text) {
   }
   await saveIndex(); toast('Zaimportowano: ' + n); if (arr.length === 1) go('#/u/' + arr[0].id + '/home'); else render();
 }
-window.__test = { checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+window.__test = { D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+
+
+// ---------- brand deletion ----------
+A.delBrand = (id) => {
+  const b = brand(id); if (!b || !U.brands.some((x) => x.id === id)) return; const imp = C.brandImpact(U, id); const others = U.brands.filter((x) => x.id !== id);
+  const fn = () => sh('Usuń brand „' + esc(b.name) + '”',
+    '<div class="card small delinfo"><b>Co się stanie:</b><ul><li>Zawodnicy brandu (' + imp.wrestlers + ') – przenosimy poniżej.</li><li>Pasy brandu (' + imp.titles + ') – zostają, tylko zmienia się ich brand.</li><li>Puste, przyszłe gale „' + esc(b.name) + '” znikną z kalendarza (' + imp.emptyShows + ').' + (imp.ples ? ' PLE tylko tego brandu (' + imp.ples + ') też zostaną usunięte z kalendarza.' : '') + '</li><li><b>Rozegrane gale i walki zostają</b> (' + imp.keptShows + ') – bilans, rankingi i historia pasów się nie zmienią, a stare gale dalej noszą nazwę „' + esc(b.name) + '”.</li></ul></div>' +
+    '<label class="fl">Zawodnicy (' + imp.wrestlers + ') przenieś do<select data-bd="mv"><option value="">Wolni agenci (bez brandu)</option>' + others.map((x) => '<option value="' + x.id + '">' + esc(x.name) + '</option>').join('') + '</select></label>' +
+    '<label class="fl">Pasy brandu (' + imp.titles + ') przenieś do<select data-bd="tt"><option value="">Bez brandu (międzybrandowe)</option>' + others.map((x) => '<option value="' + x.id + '">' + esc(x.name) + '</option>').join('') + '</select></label>' +
+    '<p class="small muted">Chcesz tylko wyłączyć gale tygodniowe, a roster zostawić? Anuluj i w edycji brandu ustaw „Gala co tydzień: Nie”.</p>',
+    '<button class="btn big dangerfill" data-a="bdGo">Usuń brand „' + esc(b.name) + '”</button><button class="btn ghost" data-a="closeSheet">Anuluj</button>');
+  if (sheet) { sheet.fn = fn; drawSheet(); } else openSheet(fn);
+  A.bdGo = () => {
+    const mv = $('#sheet [data-bd=mv]').value || null; const tt = $('#sheet [data-bd=tt]').value || null;
+    const res = C.deleteBrand(U, id, { moveTo: mv, titlesTo: tt }); view.rf = null; view.rk = null; view.dp = null; changed(); closeSheet(); render();
+    toast('Usunięto „' + b.name + '” · przeniesiono ' + (res ? res.moved : 0) + ' zawodników');
+  };
+};
+
+// ---------- roster draft ----------
+const saveDraft = () => { dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 200); };
+const bcol = (id) => (brand(id) || { color: '#6b7280' }).color;
+function dpVisible() {
+  const f = view.dp; return U.superstars.filter((s) => s.status !== 'released' && (f.brand === 'all' || (f.brand === 'fa' ? !s.brandId : s.brandId === f.brand)) && (f.g === 'all' || s.gender === f.g) && (!f.q || s.name.toLowerCase().includes(f.q.toLowerCase()))).sort((a, b) => a.name.localeCompare(b.name));
+}
+function draftPool() {
+  const f = view.dp || (view.dp = { q: '', brand: 'all', g: 'all', sel: new Set(), order: 'random', targets: new Set(U.brands.map((b) => b.id)) });
+  f.targets = new Set([...f.targets].filter((id) => U.brands.some((b) => b.id === id)));
+  const list = dpVisible(); const fb = (k, v, l) => '<button class="pill ' + (f[k] === v ? 'on' : '') + '" data-a="dpf" data-x="' + k + '|' + v + '">' + l + '</button>';
+  const html = '<div class="sticky pad"><input class="search" data-a-input="dpq" placeholder="Szukaj zawodnika…" value="' + esc(f.q) + '">' +
+    '<div class="pills">' + fb('brand', 'all', 'Wszyscy') + U.brands.map((b) => fb('brand', b.id, esc(b.name))).join('') + fb('brand', 'fa', 'Bez brandu') + '</div>' +
+    '<div class="pills wrap">' + fb('g', 'all', 'M+K') + fb('g', 'm', 'Mężczyźni') + fb('g', 'f', 'Kobiety') + '</div>' +
+    '<div class="btnrow dpbtns"><button class="btn" data-a="dpAll">Zaznacz widocznych (' + list.length + ')</button><button class="btn ghost" data-a="dpNone">Odznacz widocznych</button></div></div>' +
+    '<div class="pad"><div class="card"><div class="lbl">Rostery w drafcie (kierunki przesuwania)</div><div class="pills wrap">' + U.brands.map((b) => '<button class="pill ' + (f.targets.has(b.id) ? 'on' : '') + '" style="' + (f.targets.has(b.id) ? '' : 'border-color:' + b.color) + '" data-a="dpT" data-x="' + b.id + '">' + esc(b.name) + '</button>').join('') + '</div>' +
+    '<div class="lbl">Kolejność kart</div><div class="pills wrap">' + fb('order', 'random', 'Losowa') + fb('order', 'alpha', 'Alfabetyczna') + '</div></div>' +
+    (U.lastDraft ? '<button class="btn ghost" data-a="dRevert">↶ Cofnij ostatni draft (' + U.lastDraft.moves.length + ' zawodników)</button>' : '') +
+    '<div class="muted small">' + list.length + ' widocznych · wybrano ' + f.sel.size + '</div><div class="card list">' +
+    list.map((s) => { const b = brand(s.brandId); return '<button class="row srow" data-a="dpTog" data-x="' + s.id + '"><span class="cb ' + (f.sel.has(s.id) ? 'on' : '') + '">✓</span><span class="bar" style="--c:' + (b ? b.color : '#555') + '"></span><span class="nmw"><b>' + esc(s.name) + '</b><span class="muted small">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + ' · ' + (b ? esc(b.name) : 'wolny agent') + '</span></span></button>'; }).join('') + '</div></div>' +
+    '<div class="bulk"><button class="btn big primary" data-a="dpGo">Dalej (' + f.sel.size + ') ›</button></div>';
+  return shell('Draft – wybór puli', html, { back: true, tab: 'roster', sub: 'Runda 1 z 2' });
+}
+function draftPlay(d) {
+  const id = D.current(d); const s = sup(id); const pr = D.progress(d); const cnt = D.counts(d); const n = d.targets.length; const cb = brand(s.brandId);
+  const dirs = ['left', 'right', 'up', 'down']; const arrows = { left: '←', right: '→', up: '↑', down: '↓' };
+  const zone = (bid, i) => { const z = n <= 4 ? dirs[i] : 'grid'; return '<button class="dz dz-' + z + '" style="--c:' + bcol(bid) + '" data-a="dAssign" data-x="' + bid + '" data-bid="' + bid + '"><span class="dza">' + (n <= 4 ? arrows[z] : '') + '</span><span class="dzn">' + esc((brand(bid) || {}).name) + '</span><span class="dn">' + (cnt[bid] || 0) + '</span></button>'; };
+  const card = '<div class="dcardwrap"><div class="dcard back"></div><div class="dcard" id="dcard" style="--c:' + bcol(s.brandId) + '"><div class="dname">' + esc(s.name) + '</div><div class="dsub">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</div><div class="dsub">Obecnie: ' + (cb ? '<span class="bchip" style="--c:' + cb.color + '">' + esc(cb.name) + '</span>' : '<span class="bchip" style="--c:#6b7280">wolny agent</span>') + '</div><div class="dhint">' + (n <= 4 ? 'przesuń w stronę rosteru' : 'wybierz roster poniżej') + '</div></div></div>';
+  const stage = n <= 4 ? '<div class="dstage' + (n >= 3 ? ' up' : '') + (n >= 4 ? ' down' : '') + '">' + d.targets.map(zone).join('') + card + '</div>' : '<div class="dstage many">' + card + '<div class="dgrid">' + d.targets.map(zone).join('') + '</div></div>';
+  const html = '<div class="dscr"><div class="dprog"><div class="pb"><i style="width:' + Math.round(pr.done * 100 / Math.max(1, pr.total)) + '%"></i></div><b id="dcount">' + pr.done + '/' + pr.total + '</b></div>' + stage +
+    '<div class="dact"><button class="btn" data-a="dUndo" ' + (d.hist.length ? '' : 'disabled') + '>↶ Cofnij</button><button class="btn" data-a="dSkip" ' + (d.queue.length > 1 ? '' : 'disabled') + '>Pomiń</button><button class="btn ghost" data-a="dFinish">Zakończ</button></div></div>';
+  return shell('Draft', html, { back: true, tab: 'roster', sub: 'Runda 2 z 2 · zostało ' + d.queue.length, cls: 'nopad' });
+}
+function draftSummary(d) {
+  const cnt = D.counts(d); const left = d.queue.map(sup).filter(Boolean);
+  const html = '<div class="pad"><div class="card"><div class="h3">Podsumowanie draftu</div><div class="small muted">Przydzielono ' + D.progress(d).done + ' z ' + d.pool.length + ' zawodników.' + (left.length ? ' Nieprzydzielonych: ' + left.length + ' – zostają bez zmian.' : '') + ' Dotknij nazwiska, aby zmienić roster.</div></div>' +
+    d.targets.map((bid) => { const ids = d.pool.filter((x) => d.assign[x] === bid).map(sup).filter(Boolean).sort((p, q) => p.name.localeCompare(q.name)); const b = brand(bid); return '<h3 class="sec" style="color:' + b.color + '">' + esc(b.name) + ' (' + (cnt[bid] || 0) + ')</h3>' + (ids.length ? '<div class="card list">' + ids.map((s) => { const from = brand(s.brandId); return '<button class="row" data-a="dRe" data-x="' + s.id + '"><span>' + esc(s.name) + '</span><span class="muted small">' + (s.brandId === bid ? 'bez zmian' : 'z: ' + (from ? esc(from.name) : 'wolny agent')) + '</span></button>'; }).join('') + '</div>' : '<div class="empty small">Nikt.</div>'); }).join('') +
+    (left.length ? '<h3 class="sec">Nieprzydzielone (' + left.length + ')</h3><div class="card list">' + left.map((s) => '<div class="row"><span>' + esc(s.name) + '</span><span class="muted small">bez zmian</span></div>').join('') + '</div>' : '') +
+    '<button class="btn big primary" data-a="dApply">Zatwierdź draft</button><button class="btn" data-a="dBack">‹ Wróć do draftu</button><button class="btn ghost danger" data-a="dCancel">Anuluj draft (bez zmian)</button></div>';
+  return shell('Draft – podsumowanie', html, { back: true, tab: 'roster', sub: 'Sprawdź i zatwierdź' });
+}
+SCR.draft = () => { const d = U.draft; if (!d) return draftPool(); if (d.step === 'summary') return draftSummary(d); if (!D.current(d)) { d.step = 'summary'; return draftSummary(d); } return draftPlay(d); };
+Object.assign(A, {
+  dpf: (x) => { const [k, v] = x.split('|'); view.dp[k] = v; render(); },
+  dpq: (el) => { view.dp.q = el.value; const pos = el.selectionStart; render(); const i = $('.search'); i.focus(); i.setSelectionRange(pos, pos); },
+  dpTog: (id) => { const s = view.dp.sel; s.has(id) ? s.delete(id) : s.add(id); render(); },
+  dpAll: () => { dpVisible().forEach((s) => view.dp.sel.add(s.id)); render(); },
+  dpNone: () => { dpVisible().forEach((s) => view.dp.sel.delete(s.id)); render(); },
+  dpT: (id) => { const t = view.dp.targets; t.has(id) ? t.delete(id) : t.add(id); render(); },
+  dpGo: () => { const f = view.dp; if (!f.sel.size) { toast('Zaznacz zawodników do draftu'); return; } if (f.targets.size < 2) { toast('Wybierz co najmniej 2 rostery'); return; }
+    U.draft = D.startDraft(U, [...f.sel], { targets: U.brands.map((b) => b.id).filter((id) => f.targets.has(id)), order: f.order }); view.dp = null; saveDraft(); render(); },
+  dUndo: () => { if (dbusy) return; D.undo(U.draft); saveDraft(); render(); },
+  dSkip: () => { if (dbusy) return; if (D.skip(U.draft)) { saveDraft(); render(); } },
+  dFinish: () => { const d = U.draft; if (d.queue.length && !confirm('Zostało ' + d.queue.length + ' nieprzydzielonych zawodników – zostaną bez zmian. Przejść do podsumowania?')) return; d.step = 'summary'; saveDraft(); render(); },
+  dBack: () => { const d = U.draft; if (!d.queue.length) D.undo(d); d.step = 'draft'; saveDraft(); render(); },
+  dAssign: (bid) => flingCard(bid),
+  dRe: (id) => { const d = U.draft; openSheet(() => sh('Roster: ' + esc(nm(id)), '<div class="card list">' + d.targets.map((bid) => '<button class="row ' + (d.assign[id] === bid ? 'selected' : '') + '" data-a="dRePick" data-x="' + id + '|' + bid + '"><span><span class="dot" style="--c:' + bcol(bid) + '"></span>' + esc(brand(bid).name) + '</span>' + (d.assign[id] === bid ? '<span class="hot">✓</span>' : '') + '</button>').join('') + '</div>')); },
+  dRePick: (x) => { const [id, bid] = x.split('|'); D.reassign(U.draft, id, bid); saveDraft(); closeSheet(); render(); },
+  dApply: () => { const d = U.draft; const n = Object.entries(d.assign).filter(([id, b]) => sup(id) && sup(id).brandId !== b).length; if (!confirm('Zatwierdzić draft? Zmieni się roster u ' + n + ' zawodników. Możesz to potem cofnąć jednym przyciskiem.')) return; D.applyDraft(U, d); view.rf = null; changed(); toast('Draft zatwierdzony: ' + n + ' zmian'); go(base() + '/roster'); },
+  dCancel: () => { if (!confirm('Anulować draft? Rostery zostaną bez zmian, a postęp przepadnie.')) return; U.draft = null; saveDraft(); toast('Draft anulowany'); render(); },
+  dRevert: () => { if (!U.lastDraft || !confirm('Cofnąć ostatni draft? ' + U.lastDraft.moves.length + ' zawodników wróci do poprzednich rosterów.')) return; const n = D.revertDraft(U); view.rf = null; changed(); toast('Cofnięto draft (' + n + ')'); render(); },
+});
+// swipe card: Pointer Events (works with touch in the Android WebView; touch-action:none stops scrolling)
+let dbusy = false; let drag = null;
+const dzEl = (bid) => document.querySelector('.dz[data-bid="' + bid + '"]');
+function hotZone(bid) { document.querySelectorAll('.dz.hot').forEach((z) => { if (!bid || z.dataset.bid !== bid) z.classList.remove('hot'); }); if (bid) { const z = dzEl(bid); if (z) z.classList.add('hot'); } }
+function flingCard(bid) {
+  const d = U && U.draft; const card = $('#dcard'); if (!d || !card || dbusy || !d.targets.includes(bid)) return; dbusy = true;
+  const dir = D.zoneOf(d.targets, bid) || 'up'; const v = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir]; const W = window.innerWidth, H = window.innerHeight;
+  const cur = drag ? { x: drag.dx, y: drag.dy } : { x: 0, y: 0 };
+  card.style.transition = 'transform .26s cubic-bezier(.2,.7,.3,1), opacity .26s'; card.style.transform = 'translate(' + (v[0] ? v[0] * W : cur.x) + 'px,' + (v[1] ? v[1] * H * 0.8 : cur.y) + 'px) rotate(' + (v[0] * 30) + 'deg)'; card.style.opacity = '0'; hotZone(bid); drag = null;
+  setTimeout(() => { dbusy = false; if (!U || !U.draft) return; D.assign(U.draft, bid); saveDraft(); render(); }, 270);
+}
+document.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest && e.target.closest('#dcard'); if (!card || dbusy || !U || !U.draft) return; if (e.pointerType === 'mouse' && e.button !== 0) return;
+  drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, t: performance.now(), lx: e.clientX, ly: e.clientY, vx: 0, vy: 0, card };
+  try { card.setPointerCapture(e.pointerId); } catch (err) {} card.style.transition = 'none'; card.classList.add('drag'); e.preventDefault();
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return; const now = performance.now(); const dt = Math.max(1, now - drag.t);
+  drag.vx = 0.7 * drag.vx + 0.3 * (e.clientX - drag.lx) / dt; drag.vy = 0.7 * drag.vy + 0.3 * (e.clientY - drag.ly) / dt; drag.lx = e.clientX; drag.ly = e.clientY; drag.t = now;
+  drag.dx = e.clientX - drag.x0; drag.dy = e.clientY - drag.y0; const rot = Math.max(-25, Math.min(25, drag.dx / 9));
+  drag.card.style.transform = 'translate(' + drag.dx + 'px,' + drag.dy + 'px) rotate(' + rot + 'deg)';
+  const t = D.dirTarget(U.draft.targets, drag.dx, drag.dy, 60); hotZone(t && t.brandId); e.preventDefault();
+}, { passive: false });
+function dragEnd(e, cancel) {
+  if (!drag || e.pointerId !== drag.id) return; const d = drag; const card = d.card; card.classList.remove('drag');
+  let t = cancel ? null : D.dirTarget(U.draft.targets, d.dx, d.dy, 90);
+  if (!t && !cancel && Math.hypot(d.vx, d.vy) > 0.55) t = D.dirTarget(U.draft.targets, d.dx + d.vx * 180, d.dy + d.vy * 180, 70); // quick flick
+  if (t) { flingCard(t.brandId); return; }
+  drag = null; hotZone(null); card.style.transition = 'transform .28s cubic-bezier(.3,1.4,.5,1)'; card.style.transform = '';
+}
+document.addEventListener('pointerup', (e) => dragEnd(e, false)); document.addEventListener('pointercancel', (e) => dragEnd(e, true));
+document.addEventListener('keydown', (e) => { // desktop: arrow keys, Ctrl+Z
+  if (sheet || !U || !U.draft || U.draft.step !== 'draft' || !/\/draft$/.test(location.hash) || /INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName || '')) return;
+  const m = { ArrowLeft: [-200, 0], ArrowRight: [200, 0], ArrowUp: [0, -200], ArrowDown: [0, 200] }[e.key];
+  if (m) { const t = D.dirTarget(U.draft.targets, m[0], m[1], 10); if (t) { e.preventDefault(); flingCard(t.brandId); } } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); A.dUndo(); }
+});
 
 // ---------- updater (GitHub Releases) ----------
 let upd = null; // {rel, state:'idle'|'perm'|'dl'|'inst'|'err', pct, msg}

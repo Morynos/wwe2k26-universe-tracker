@@ -1,6 +1,6 @@
 {
   "name": "wwe2k26-universe-tracker",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "",
   "main": "index.js",
   "directories": {
@@ -11,6 +11,8 @@
     "test": "node --test tests/core.test.mjs",
     "e2e": "node tests/e2e.cjs",
     "e2e:upgrade": "node tests/upgrade.cjs",
+    "e2e:v03": "node tests/v03.cjs",
+    "e2e:upgrade02": "node tests/upgrade02.cjs",
     "e2e:update": "node tests/update.cjs"
   },
   "keywords": [],

@@ -12,20 +12,20 @@ const rel = (tag, body) => ({ tag_name: tag, name: tag + ' – test', body, draf
   let page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark');
   await page.evaluate(() => window.__test.checkUpdate(true)); await page.waitForSelector('#sheet.on');
   let txt = await page.innerText('#sheet');
-  ok(txt.includes('Nowa wersja 9.9') && txt.includes('aktualizacje z poziomu aplikacji') && txt.includes('Masz teraz 0.2.0'), 'web: dialog shows new version and Polish release notes');
+  ok(txt.includes('Nowa wersja 9.9') && txt.includes('aktualizacje z poziomu aplikacji') && txt.includes('Masz teraz 0.3.0'), 'web: dialog shows new version and Polish release notes');
   const href = await page.getAttribute('#sheet a.primary', 'href'); ok(href === 'https://github.com/x/w.zip' && !(await page.$('[data-a=updGo]')), 'web: offers the Windows zip link instead of APK install');
   await page.waitForTimeout(500); await page.screenshot({ path: shots + '/13_aktualizacja_windows.png' });
   // 2. newer check respects equal / older versions
-  for (const [tag, expect] of [['v0.2', false], ['v0.1', false], ['v0.2.1', true], ['v0.10', true]]) {
+  for (const [tag, expect] of [['v0.3', false], ['v0.2', false], ['v0.3.1', true], ['v0.10', true]]) {
     payload = rel(tag, 'x'); page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark');
-    const shown = await page.evaluate(async () => { const r = await window.__test.checkUpdate(true); return !!r; }); ok(shown === expect, 'compare: remote ' + tag + ' vs 0.2.0 -> ' + (expect ? 'update offered' : 'no update'));
+    const shown = await page.evaluate(async () => { const r = await window.__test.checkUpdate(true); return !!r; }); ok(shown === expect, 'compare: remote ' + tag + ' vs 0.3.0 -> ' + (expect ? 'update offered' : 'no update'));
   }
   // 3. offline -> friendly toast, no crash
   fail = true; page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark'); await page.evaluate(() => window.__test.checkUpdate(true)); await page.waitForTimeout(200);
   ok((await page.innerText('#toast')).includes('Nie udało się sprawdzić'), 'offline: friendly message'); fail = false;
   // 4. at most once a day on start-up (same browser profile)
   for (const c of browser.contexts()) await c.close();
-  const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true }); payload = rel('v0.2', 'x'); calls = 0;
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true }); payload = rel('v0.3', 'x'); calls = 0;
   page = await mk({ ctx }); await route(page); await page.goto(url); await page.waitForTimeout(3600); ok(calls === 1, 'start-up check ran once (' + calls + ' call)');
   await page.reload(); await page.waitForTimeout(3600); ok(calls === 1, 'second start within 24h makes no request (' + calls + ' calls)');
   // 5. Settings button

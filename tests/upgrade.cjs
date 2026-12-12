@@ -27,7 +27,7 @@ fs.writeFileSync(dir + '/index.html', execSync('git show v0.1:www/index.html', {
   ok((await page.innerText('main')).includes('Stare uniwersum'), 'old universe is listed after upgrade');
   await page.click('.ucard'); await page.waitForSelector('.weekbar');
   const after = await page.evaluate(() => { const T = window.__test; const U = T.U; const p = U.superstars.find((s) => s.name === 'CM Punk'); return { schema: U.schema, matches: U.shows.flatMap((s) => s.matches).length, sup: U.superstars.length, champ: U.superstars.find((s) => s.id === T.ST.champ(U.titles.find((t) => t.name === 'World Heavyweight Championship').id).holders[0]).name, punk: T.ST.rec[p.id].w }; });
-  ok(after.schema === 2 && after.matches === 2 && after.sup === before.sup && after.champ === 'CM Punk' && after.punk === 1, 'data migrated without loss (schema 2, matches, roster, champion)');
+  ok(after.schema === 3 && after.matches === 2 && after.sup === before.sup && after.champ === 'CM Punk' && after.punk === 1, 'data migrated without loss (schema 3, matches, roster, champion)');
   await page.click('.tabs >> text=Ranking'); await page.waitForSelector('.rkrow');
   ok(await page.locator('.rkrow').count() >= 4, 'ranking is built from old matches');
   await page.click('.tabs >> text=Pulpit'); await page.click('.show >> text=Raw'); await page.click('text=+ Dodaj walkę'); await page.waitForSelector('.sname.empty');

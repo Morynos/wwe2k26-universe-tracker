@@ -13,8 +13,8 @@ let _c = 0;
 export const uid = (p = 'x') => p + Date.now().toString(36) + (_c++).toString(36) + Math.random().toString(36).slice(2, 6);
 
 export function newUniverse({ name = 'Moje Universe', seed = true, startMonth = 4 } = {}) {
-  const u = { id: uid('u'), app: 'wwe2k26-universe-tracker', schema: 2, name, createdAt: new Date().toISOString(),
-    current: weekKey(1, startMonth, 1), brands: [], ples: [], superstars: [], teams: [], titles: [], shows: [], titleEvents: [], rivalries: [] };
+  const u = { id: uid('u'), app: 'wwe2k26-universe-tracker', schema: 3, name, createdAt: new Date().toISOString(),
+    current: weekKey(1, startMonth, 1), brands: [], ples: [], superstars: [], teams: [], titles: [], shows: [], titleEvents: [], rivalries: [], retired: [], draft: null, lastDraft: null };
   const bmap = {};
   for (const b of BRANDS) { const id = uid('b'); bmap[b.key] = id; u.brands.push({ id, name: b.name, short: b.short, color: b.color, dow: b.dow, weekly: true }); }
   const all = Object.values(bmap);
@@ -177,10 +177,11 @@ export function rankMap(u, stats, brand = 'all') {
 // bring older saves up to the current schema (non-destructive)
 export function migrate(u) {
   if (!u) return u;
+  if (!u.retired) u.retired = []; if (u.draft === undefined) u.draft = null; if (u.lastDraft === undefined) u.lastDraft = null;
   if (!u.schema || u.schema < 2) {
     (u.shows || []).forEach((s) => (s.matches || []).forEach((m) => { if (!('rivalryId' in m)) m.rivalryId = null; }));
-    u.schema = 2;
   }
+  u.schema = Math.max(u.schema || 0, 3);
   return u;
 }
 
@@ -191,3 +192,41 @@ export function validateImport(obj) {
   for (const u of arr) for (const k of ['brands', 'superstars', 'titles', 'shows', 'titleEvents', 'rivalries', 'teams', 'ples']) if (!Array.isArray(u[k])) throw new Error('Uszkodzony plik: brak pola ' + k);
   return arr;
 }
+
+// ----- brands: safe deletion -----
+// What deleting this brand would touch (for the confirmation dialog).
+export function brandImpact(u, id) {
+  const empty = (s) => !s.matches.length;
+  return {
+    wrestlers: u.superstars.filter((s) => s.brandId === id).length,
+    teams: u.teams.filter((g) => g.brandId === id).length,
+    titles: u.titles.filter((t) => t.brandId === id).length,
+    emptyShows: u.shows.filter((s) => s.brandIds.includes(id) && empty(s)).length,
+    keptShows: u.shows.filter((s) => s.brandIds.includes(id) && !empty(s)).length,
+    ples: u.ples.filter((p) => p.brandIds.length === 1 && p.brandIds[0] === id).length,
+    rivalries: u.rivalries.filter((r) => r.brandId === id).length,
+  };
+}
+// Removes a brand. Wrestlers/teams go to moveTo (null = free agents), brand titles to titlesTo (null = no brand).
+// Past shows and all matches stay (the brand is remembered in u.retired so old shows keep their name/colour).
+export function deleteBrand(u, id, { moveTo = null, titlesTo = null } = {}) {
+  const b = u.brands.find((x) => x.id === id); if (!b) return null;
+  const ok = (x) => (x && x !== id && u.brands.some((q) => q.id === x) ? x : null);
+  const mv = ok(moveTo), tt = ok(titlesTo); const res = { moved: 0, titles: 0, emptyShows: 0, ples: 0 };
+  (u.retired || (u.retired = [])).push({ id: b.id, name: b.name, short: b.short, color: b.color, dow: b.dow, deletedAt: new Date().toISOString() });
+  u.brands = u.brands.filter((x) => x.id !== id);
+  u.superstars.forEach((s) => { if (s.brandId === id) { s.brandId = mv; res.moved++; } });
+  u.teams.forEach((g) => { if (g.brandId === id) g.brandId = mv; });
+  u.rivalries.forEach((r) => { if (r.brandId === id) r.brandId = mv; });
+  u.titles.forEach((t) => { if (t.brandId === id) { t.brandId = tt; res.titles++; } });
+  u.ples = u.ples.filter((p) => { p.brandIds = p.brandIds.filter((x) => x !== id); if (!p.brandIds.length) { res.ples++; return false; } return true; });
+  u.shows = u.shows.filter((s) => { if (!s.brandIds.includes(id) || s.matches.length) return true; const rest = s.brandIds.filter((x) => x !== id); if (!rest.length) { res.emptyShows++; return false; } s.brandIds = rest; return true; });
+  if (u.draft) { // keep a draft in progress consistent
+    const d = u.draft; d.targets = d.targets.filter((x) => x !== id);
+    for (const sid of Object.keys(d.assign)) if (d.assign[sid] === id) { delete d.assign[sid]; d.queue.unshift(sid); }
+    d.hist = d.hist.filter((h) => !(h.t === 'a' && h.brand === id));
+    if (!d.targets.length) u.draft = null;
+  }
+  return res;
+}
+export const brandById = (u, id) => u.brands.find((b) => b.id === id) || (u.retired || []).find((b) => b.id === id) || null;

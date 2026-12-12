@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../src/core/core.js';
 import * as UP from '../src/core/update.js';
+import * as D from '../src/core/draft.js';
 
 function mk() {
   const u = C.newUniverse({ name: 'T', seed: true, startMonth: 4 });
@@ -124,7 +125,7 @@ test('migrate: v0.1 (schema 1) universe is kept intact and gains schema 2', () =
   const old = JSON.parse(JSON.stringify(u)); old.schema = 1; old.shows.forEach((x) => x.matches.forEach((m) => { delete m.rivalryId; }));
   const before = JSON.stringify(old.superstars) + JSON.stringify(old.titles) + JSON.stringify(old.rivalries);
   const [m] = C.validateImport({ universes: [old] });
-  assert.equal(m.schema, 2); assert.equal(m.shows[0].matches.length, 1); assert.equal(m.shows[0].matches[0].rivalryId, null);
+  assert.equal(m.schema, 3); assert.equal(m.shows[0].matches.length, 1); assert.equal(m.shows[0].matches[0].rivalryId, null);
   assert.equal(JSON.stringify(m.superstars) + JSON.stringify(m.titles) + JSON.stringify(m.rivalries), before);
   assert.equal(C.compute(m).rec[m.superstars.find((x) => x.name === 'CM Punk').id].w, 1);
 });
@@ -141,4 +142,64 @@ test('updater: release parsing and check throttling', () => {
   const p = UP.parseRelease(rel); assert.equal(p.version, '0.3'); assert.equal(p.apkUrl, 'https://a'); assert.equal(p.zipUrl, 'https://z'); assert.equal(p.notes, 'Notatki'); assert.equal(p.apkSize, 4000000);
   assert.equal(UP.parseRelease({ ...rel, assets: [] }).apkUrl, null); assert.equal(UP.parseRelease({ message: 'Not Found' }), null); assert.equal(UP.parseRelease({ ...rel, draft: true }), null); assert.equal(UP.parseRelease(null), null);
   const H = 3600000; assert.ok(UP.shouldCheck(0, 5 * H)); assert.ok(!UP.shouldCheck(1000, 1000 + 23 * H)); assert.ok(UP.shouldCheck(1000, 1000 + 24 * H)); assert.ok(UP.shouldCheck(5000, 1000), 'clock went backwards');
+});
+
+test('deleteBrand: wrestlers/titles/shows handled, history and records intact', () => {
+  const { u, s, show } = mk(); const nxt = u.brands.find((b) => b.name === 'NXT'); const raw = u.brands[0];
+  const w = u.superstars.filter((x) => x.brandId === nxt.id); assert.ok(w.length > 10);
+  const nxtShow = C.materialize(u, C.slotsForWeek(u, u.current).find((x) => x.name === 'NXT'));
+  nxtShow.matches.push(M(w[0].id, w[1].id, 0)); const emptyFuture = C.materialize(u, C.slotsForWeek(u, u.current + 1).find((x) => x.name === 'NXT'));
+  const before = C.compute(u).rec[w[0].id]; const tcount = u.titles.length; const nxtTitles = u.titles.filter((t) => t.brandId === nxt.id).length; const matchesBefore = u.shows.flatMap((x) => x.matches).length;
+  const imp = C.brandImpact(u, nxt.id); assert.equal(imp.wrestlers, w.length); assert.equal(imp.titles, nxtTitles); assert.equal(imp.keptShows, 1); assert.equal(imp.emptyShows, 1); assert.ok(imp.ples >= 1);
+  const res = C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: raw.id });
+  assert.equal(res.moved, w.length); assert.equal(res.titles, nxtTitles); assert.equal(u.titles.length, tcount, 'titles are kept');
+  assert.ok(!u.brands.find((b) => b.id === nxt.id)); assert.ok(u.superstars.filter((x) => w.some((q) => q.id === x.id)).every((x) => x.brandId === null));
+  assert.ok(u.titles.filter((t) => t.brandId === nxt.id).length === 0); assert.ok(u.ples.every((p) => p.brandIds.length && !p.brandIds.includes(nxt.id)));
+  assert.ok(!u.shows.includes(emptyFuture), 'empty NXT slot removed'); assert.ok(u.shows.includes(nxtShow), 'played NXT show kept');
+  assert.equal(u.shows.flatMap((x) => x.matches).length, matchesBefore); assert.deepEqual(C.compute(u).rec[w[0].id].w, before.w);
+  assert.equal(C.brandById(u, nxt.id).name, 'NXT'); assert.equal(nxtShow.name, 'NXT');
+  assert.ok(!C.slotsForWeek(u, u.current + 1).some((x) => x.name === 'NXT'), 'no future NXT slot'); assert.ok(C.slotsForWeek(u, u.current).some((x) => x.name === 'NXT' && x.matches.length), 'past show still listed');
+  assert.ok(C.ranking(u, C.compute(u), { brand: 'fa' }).some((x) => x.id === w[0].id), 'moved wrestlers appear under "bez brandu"');
+  assert.equal(C.ranking(u, C.compute(u), { brand: nxt.id }).length, 0);
+  assert.equal(C.deleteBrand(u, nxt.id), null);
+});
+test('deleteBrand: move wrestlers to another brand; invalid targets fall back to free agents', () => {
+  const { u } = mk(); const [raw, sd, nxt] = u.brands; const n = u.superstars.filter((x) => x.brandId === sd.id).length; const rawN = u.superstars.filter((x) => x.brandId === raw.id).length;
+  C.deleteBrand(u, sd.id, { moveTo: raw.id, titlesTo: 'nonexistent' });
+  assert.equal(u.superstars.filter((x) => x.brandId === raw.id).length, rawN + n); assert.ok(u.titles.filter((t) => t.name.startsWith('United States')).every((t) => t.brandId === null));
+  const n2 = u.superstars.filter((x) => x.brandId === nxt.id).length; C.deleteBrand(u, nxt.id, { moveTo: nxt.id }); assert.equal(u.superstars.filter((x) => x.brandId === null && x.status !== 'legend').length >= n2, true);
+});
+test('migrate to schema 3 keeps everything and adds retired/draft', () => {
+  const { u, s, show } = mk(); show(u.current).matches.push(M(s('CM Punk'), s('Gunther'), 0)); const old = JSON.parse(JSON.stringify(u)); old.schema = 2; delete old.retired; delete old.draft; delete old.lastDraft;
+  const [m] = C.validateImport({ universes: [old] }); assert.equal(m.schema, 3); assert.deepEqual(m.retired, []); assert.equal(m.draft, null); assert.equal(m.shows[0].matches.length, 1); assert.equal(m.superstars.length, u.superstars.length);
+});
+test('draft: start/assign/skip/undo/progress/counts', () => {
+  const { u } = mk(); const [raw, sd, nxt] = u.brands.map((b) => b.id); const ids = u.superstars.slice(0, 6).map((x) => x.id);
+  const d = D.startDraft(u, ids, { targets: [raw, sd], order: 'alpha' }); assert.equal(d.queue.length, 6); assert.deepEqual(D.progress(d), { done: 0, total: 6 });
+  const names = d.queue.map((id) => u.superstars.find((x) => x.id === id).name); assert.deepEqual(names, names.slice().sort((a, b) => a.localeCompare(b)));
+  const first = D.current(d); assert.ok(D.assign(d, sd)); assert.equal(d.assign[first], sd); assert.equal(D.current(d) === first, false);
+  assert.ok(!D.assign(d, nxt), 'non-target roster rejected'); const second = D.current(d); assert.ok(D.skip(d)); assert.equal(d.queue[d.queue.length - 1], second);
+  assert.ok(D.undo(d)); assert.equal(D.current(d), second); assert.ok(D.undo(d)); assert.equal(D.current(d), first); assert.equal(d.assign[first], undefined); assert.ok(!D.undo(d));
+  D.assign(d, raw); D.assign(d, raw); D.assign(d, sd); assert.deepEqual(D.counts(d), { [raw]: 2, [sd]: 1 }); assert.equal(D.progress(d).done, 3);
+  D.assign(d, sd); D.assign(d, sd); assert.ok(!D.isFinished(d)); D.assign(d, raw); assert.ok(D.isFinished(d)); assert.equal(d.step, 'summary');
+  assert.ok(D.undo(d)); assert.equal(d.step, 'draft'); D.assign(d, sd); assert.ok(D.reassign(d, first, raw)); assert.equal(d.assign[first], raw);
+  const r = D.startDraft(u, ids, { rnd: () => 0 }); assert.equal(new Set(r.queue).size, 6); assert.deepEqual(r.targets, u.brands.map((b) => b.id));
+  assert.ok(!D.skip(D.startDraft(u, [ids[0]], {})), 'single card cannot be skipped');
+});
+test('draft: swipe direction mapping for 2/3/4/5 rosters', () => {
+  const T = (n) => ['a', 'b', 'c', 'd', 'e'].slice(0, n);
+  assert.deepEqual(D.dirTarget(T(2), -120, 10), { dir: 'left', brandId: 'a' }); assert.deepEqual(D.dirTarget(T(2), 120, -10), { dir: 'right', brandId: 'b' });
+  assert.equal(D.dirTarget(T(2), 5, -200), null, 'vertical ignored with 2 rosters'); assert.equal(D.dirTarget(T(2), 30, 20), null, 'below threshold');
+  assert.deepEqual(D.dirTarget(T(3), 10, -150), { dir: 'up', brandId: 'c' }); assert.equal(D.dirTarget(T(3), 10, 150), null);
+  assert.deepEqual(D.dirTarget(T(4), 10, 150), { dir: 'down', brandId: 'd' }); assert.equal(D.dirTarget(T(5), -150, 0), null);
+  assert.deepEqual(D.dirTarget(T(1), 150, 0), { dir: 'right', brandId: 'a' }); assert.equal(D.zoneOf(T(3), 'c'), 'up');
+});
+test('draft: apply is one undoable batch; leftovers unchanged; deleting a brand mid-draft stays consistent', () => {
+  const { u } = mk(); const [raw, sd, nxt] = u.brands.map((b) => b.id); const ids = u.superstars.slice(0, 5).map((x) => x.id); const orig = ids.map((id) => u.superstars.find((x) => x.id === id).brandId);
+  const d = D.startDraft(u, ids, { targets: [raw, sd, nxt], order: 'alpha' }); u.draft = d; D.assign(d, nxt); D.assign(d, sd); D.assign(d, sd);
+  const n = D.applyDraft(u, d); assert.equal(u.draft, null); assert.ok(n >= 2 && n <= 3); const after = ids.map((id) => u.superstars.find((x) => x.id === id).brandId);
+  assert.equal(after[3], orig[3], 'undrafted unchanged'); assert.equal(u.lastDraft.moves.length, n);
+  assert.equal(D.revertDraft(u), n); assert.deepEqual(ids.map((id) => u.superstars.find((x) => x.id === id).brandId), orig); assert.equal(u.lastDraft, null);
+  const d2 = D.startDraft(u, ids, { targets: [raw, sd, nxt], order: 'alpha' }); u.draft = d2; D.assign(d2, nxt); D.assign(d2, raw);
+  C.deleteBrand(u, nxt, {}); assert.deepEqual(u.draft.targets, [raw, sd]); assert.equal(Object.values(u.draft.assign).includes(nxt), false); assert.equal(u.draft.queue.length, 4);
 });

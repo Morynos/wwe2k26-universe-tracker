@@ -2,6 +2,10 @@
 
 Prywatna aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyniki, pasy z historią panowań, rywalizacje i statystyki. Działa **offline**, bez konta i bez internetu. Nie zawiera żadnych zdjęć ani logo.
 
+## Nowości w v0.3
+- **Usuwanie brandów / tygodniówek**: Ustawienia → dotknij brandu → **Usuń**. Dialog po polsku pokazuje skutki i pozwala wybrać, dokąd trafią zawodnicy (domyślnie *Wolni agenci*) i pasy brandu. Puste przyszłe gale znikają z kalendarza, a **rozegrane gale i walki zostają** (bilans, rankingi i historia pasów bez zmian, stare gale dalej noszą dawną nazwę). Dodawanie i zmiana nazwy brandu działa tak samo jak wcześniej.
+- **Draft rosterów** (Roster → „🎲 Draft rosterów”): runda 1 – wybierasz pulę zawodników (wyszukiwarka, filtry brand/płeć, zaznacz/odznacz widocznych); runda 2 – przesuwasz kartę zawodnika w stronę rosteru jak w Tinderze (2 rostery: lewo/prawo, 3: + góra, 4: + dół, więcej: siatka przycisków). Przyciski na brzegach, **Cofnij**, **Pomiń**, licznik rosterów, pasek postępu (np. 12/48), kolejność losowa lub alfabetyczna, zapis postępu (możesz wyjść i wrócić), podsumowanie z możliwością poprawek, **Zatwierdź draft** (jedna akcja, którą można cofnąć) albo **Anuluj**. Na komputerze działają też strzałki.
+
 ## Nowości w v0.2
 - **Wybór zawodników na telefonie**: dotknij pustej strony („＋ Dodaj zawodnika”), a otworzy się wyszukiwarka zawodników z gali (przełącznik **Ta gala / Wszyscy**). Przy każdym widać miejsce w rankingu i bilans. W walce 1 na 1 wybór zamyka się od razu po dotknięciu zawodnika.
 - **Typ walki z listy** zamiast siatki przycisków (Singles domyślnie, wszystkie 33 typy, z wyszukiwarką).
