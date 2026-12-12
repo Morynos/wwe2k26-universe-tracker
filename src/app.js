@@ -1,9 +1,9 @@
 import * as C from './core/core.js';
 import { MATCH_TYPES, FINISHES, SEED_SOURCE } from './core/seed.js';
 const BELT = 'IMG_belt.webp';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 import * as DBS from './storage.js';
-import { saveJson, shareJson, pickFile, isNative, apk, haptic, onBackButton, exitApp } from './platform.js';
+import { saveJson, shareJson, pickFile, isNative, apk, haptic, onBackButton, exitApp, pickImage } from './platform.js';
 import * as UP from './core/update.js';
 import * as D from './core/draft.js';
 
@@ -19,11 +19,11 @@ async function loadIndex() { index = (await DBS.get('index')) || []; }
 async function saveIndex() { await DBS.set('index', index); }
 async function openUniverse(id) { if (U && U.id === id) return; await savingP;
   let raw = null; try { raw = await DBS.get('u:' + id); if (!raw || !Array.isArray(raw.superstars) || !Array.isArray(raw.shows)) throw new Error('bad'); U = C.migrate(raw); recalc(); }
-  catch (e) { const bk = (await safeGet('bk:' + id)) || []; if (bk.length) { U = C.migrate(JSON.parse(bk[bk.length - 1].data)); recalc(); dirty = true; flush(); setTimeout(() => toast('Zapis był uszkodzony – przywrócono ostatnią kopię automatyczną'), 300); } else { U = null; ST = null; setTimeout(() => toast('Nie udało się odczytać uniwersum. Zaimportuj kopię JSON.'), 300); } } }
+  catch (e) { const bk = (await safeGet('bk:' + id)) || []; if (bk.length) { U = C.migrate(JSON.parse(bk[bk.length - 1].data)); recalc(); if (bk[bk.length - 1].belts) await restoreBelts(U.id, bk[bk.length - 1].belts); dirty = true; flush(); setTimeout(() => toast('Zapis był uszkodzony – przywrócono ostatnią kopię automatyczną'), 300); } else { U = null; ST = null; setTimeout(() => toast('Nie udało się odczytać uniwersum. Zaimportuj kopię JSON.'), 300); } } }
 async function safeGet(k) { try { return await DBS.get(k); } catch (e) { return null; } }
 const BK_N = 5, BK_EVERY = 20 * 60 * 1000;
 async function autoBackup(UU, force) { try { const k = 'bk:' + UU.id; const list = (await safeGet(k)) || []; const last = list[list.length - 1];
-  if (!force && last && Date.now() - last.at < BK_EVERY) return; list.push({ at: Date.now(), data: JSON.stringify(UU), n: (UU.shows || []).reduce((a, x) => a + x.matches.length, 0) }); while (list.length > BK_N) list.shift(); await DBS.set(k, list); } catch (e) { /* backups are best-effort */ } }
+  if (!force && last && Date.now() - last.at < BK_EVERY) return; const ent = { at: Date.now(), data: JSON.stringify(UU), n: (UU.shows || []).reduce((a, x) => a + x.matches.length, 0) }; const bl = await collectBelts(UU.id, UU.titles); const bsz = beltsSize(bl); if (bsz > 0) { if (bsz <= 3e6) ent.belts = bl; else ent.bs = bsz; } list.push(ent); while (list.length > BK_N) list.shift(); await DBS.set(k, list); } catch (e) { /* backups are best-effort */ } }
 async function backups(id) { return (await safeGet('bk:' + id)) || []; }
 function recalc() { ST = U ? C.compute(U) : null; }
 function changed() { recalc(); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 250); }
@@ -107,7 +107,7 @@ SCR.universes = () => '<header class="top hero"><div class="tt"><img class="hico
 const streakChip = (st) => { if (!st) return '<span class="stk n">—</span>'; const k = st[0]; const n = st.slice(1); return '<span class="stk ' + (k === 'W' ? 'w' : k === 'L' ? 'l' : 'n') + '" title="' + (k === 'W' ? 'seria wygranych' : k === 'L' ? 'seria porażek' : 'remis') + '">' + (k === 'W' ? 'W' : k === 'L' ? 'P' : 'R') + n + (k === 'W' ? ' ▲' : k === 'L' ? ' ▼' : '') + '</span>'; };
 const medal = (n) => '<span class="medal m' + Math.min(n, 4) + '">' + n + '</span>';
 const shortTitle = (t) => { const n = t.name.replace(/ Championship$/i, '').replace(/^(WWE|Women's|Undisputed WWE) /, (m) => m === "Women's " ? "Women's " : ''); return n; };
-function champCard(t, c) { return '<button class="ccard" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="cname">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div><img class="beltimg" src="' + BELT + '" alt="" loading="lazy"><div class="ctitle">' + esc(shortTitle(t)) + '</div></button>'; }
+function champCard(t, c) { return '<button class="ccard" data-tid="' + t.id + '" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="cname">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + beltImg(t, 'beltimg') + '<div class="ctitle">' + esc(shortTitle(t)) + '</div></button>'; }
 function heroCard(wk) {
   let nx = null; for (let k = wk; k < wk + 8 && !nx; k++) { const sl = C.slotsForWeek(U, k); nx = sl.find((x) => !(x.matches || []).length || (x.matches || []).some((m) => !m.result || !m.result.kind)) || null; }
   if (!nx) return '<section class="herocard"><div class="hk">Wszystko wpisane</div><div class="hn">' + C.weekLabel(wk) + '</div><div class="hd">Wyniki najbliższych gal są już zapisane.</div><button class="btn bigred" data-a="week" data-x="1">Następny tydzień ›</button><img class="hstar" src="' + BELT + '" alt=""></section>';
@@ -162,7 +162,7 @@ SCR.show = (p) => {
 };
 function matchCard(s, m, i) {
   const r = m.result || {};
-  const tm = (m.titleIds || []).length; return '<div class="card match' + (tm ? ' tmatch' : '') + '">' + (tm ? '<img class="mbelt" src="' + BELT + '" alt="">' : '') + '<div class="mhead"><span class="num">' + (i + 1) + '</span><span class="small">' + matchMeta(m) + '</span><button class="ib sm" data-a="editMatch" data-x="' + s.id + '|' + m.id + '" aria-label="Edytuj">✎</button></div>' +
+  const tm = (m.titleIds || []).length; return '<div class="card match' + (tm ? ' tmatch' : '') + '">' + (tm ? '' + beltImg(title(m.titleIds[0]) || { id: '' }, 'mbelt') + '' : '') + '<div class="mhead"><span class="num">' + (i + 1) + '</span><span class="small">' + matchMeta(m) + '</span><button class="ib sm" data-a="editMatch" data-x="' + s.id + '|' + m.id + '" aria-label="Edytuj">✎</button></div>' +
     '<div class="sides">' + m.sides.map((sd, j) => '<button class="side ' + (r.kind === 'win' ? (r.side === j ? 'win' : 'lose') : '') + '" style="--c:' + bcolor(sd.ids) + '" data-a="quickWin" data-x="' + s.id + '|' + m.id + '|' + j + '">' + (r.kind === 'win' && r.side === j ? '<i class="crown">👑</i>' : '') + (sd.ids.length ? sd.ids.map(nm).map(esc).join(' & ') : '—') + (r.kind === 'win' && r.side === j ? '<em>ZWYCIĘZCA</em>' : '') + '</button>').join('<div class="vs">VS</div>') + '</div>' +
     (r.kind ? '' : '<div class="hint">Dotknij zwycięzcę</div>') + '</div>';
 }
@@ -193,7 +193,7 @@ SCR.sup = (p) => {
   if (tab === 't') tb = held.length ? held.map(({ t, rs }) => '<div class="card"><div class="h3">' + esc(t.name) + '</div>' + rs.map((q) => '<div class="row"><span>' + dayLabel(q.start) + (q.end == null ? ' – <b class="hot">obecnie</b>' : ' – ' + dayLabel(q.end)) + '</span><span class="small">' + q.days + ' dni · ' + q.defenses + ' obr.</span></div>').join('') + '</div>').join('') : '<div class="empty">Jeszcze bez tytułów.</div>';
   if (tab === 'h') { const ops = C.opponents(ST, s.id); tb = ops.length ? '<div class="card list">' + ops.map((o) => { const h = C.headToHead(ST, s.id, o.id); const tot = Math.max(1, h.w + h.l + h.d); return '<div class="row h2h"><span class="nmw"><b>' + esc(nm(o.id)) + '</b><span class="h2hbar"><i class="hw" style="width:' + (h.w * 100 / tot) + '%"></i><i class="hl" style="width:' + (h.l * 100 / tot) + '%"></i></span></span><span class="rec"><b class="hot">' + h.w + '</b>-<b class="cold">' + h.l + '</b>-' + h.d + '</span></div>'; }).join('') + '</div>' : '<div class="empty">Brak bezpośrednich starć.</div>'; }
   const me = C.ranking(U, ST, {}).find((x) => x.id === s.id); const html = '<div class="profhead arenahead phero" style="--c:' + (b ? b.color : '#666') + '"><div class="prank">' + (me ? '<span class="medal m' + Math.min(me.rank, 4) + '">' + me.rank + '</span><small>ranking</small>' : '<span class="medal m4">–</span><small>bez walk</small>') + '</div><div class="pname">' + esc(s.name) + '</div><div class="precord"><b>' + r.w + '</b><i>W</i><b>' + r.l + '</b><i>P</i><b>' + r.d + '</b><i>R</i>' + streakChip(r.streak) + '</div><div class="chips">' + chip(b) + '<span class="tag ' + s.alignment + '">' + (s.alignment === 'heel' ? 'HEEL' : 'FACE') + '</span><span class="tag">' + (s.gender === 'f' ? 'Kobieta' : 'Mężczyzna') + '</span>' + (s.status !== 'active' ? '<span class="tag">' + stLabel(s.status) + '</span>' : '') + (s.division ? '<span class="tag">' + esc(s.division) + '</span>' : '') + '</div>' +
-    (cur.length ? '<div class="pbelts">' + cur.map((x) => '<div class="pbelt"><img src="' + BELT + '" alt=""><span>' + esc(x.t.name) + '</span></div>').join('') + '</div>' : '') + '</div>' +
+    (cur.length ? '<div class="pbelts">' + cur.map((x) => '<div class="pbelt">' + beltImg(x.t, 'pbi') + '<span>' + esc(x.t.name) + '</span></div>').join('') + '</div>' : '') + '</div>' +
     '<div class="pad"><div class="stats4"><div><b>' + r.w + '</b><span>Wygrane</span></div><div><b>' + r.l + '</b><span>Porażki</span></div><div><b>' + r.d + '</b><span>Remisy</span></div><div><b>' + pct(r.pct) + '</b><span>Skut.</span></div></div>' +
     '<div class="stats4 sm"><div><b>' + r.sw + '-' + r.sl + '-' + r.sd + '</b><span>Singiel</span></div><div><b>' + r.tw + '-' + r.tl + '-' + r.td + '</b><span>Tag / multi</span></div><div><b class="' + (r.streak[0] === 'W' ? 'hot' : 'cold') + '">' + (r.streak || '—') + '</b><span>Seria</span></div><div><b>' + held.reduce((a, x) => a + x.rs.length, 0) + '</b><span>Panowania</span></div></div>' +
     rankCard(s) +
@@ -204,18 +204,18 @@ SCR.sup = (p) => {
 
 SCR.titles = () => {
   const groups = [...U.brands.map((b) => ({ b, ts: U.titles.filter((t) => t.brandId === b.id && t.kind === 'title') })), { b: null, ts: U.titles.filter((t) => !t.brandId && t.kind === 'title') }];
-  const titleRow = (t) => { const c = ST.champ(t.id); return '<button class="card tcard ' + (t.active ? '' : 'inactive') + '" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><img class="tbelt" src="' + BELT + '" alt="" loading="lazy"><div class="lbl">' + esc(t.name) + (t.type === 'tag' ? ' <span class="tag">TAG</span>' : '') + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni (' + c.weeks + ' tyg.) · ' + c.defenses + ' obron · panowań: ' + (ST.reigns[t.id] || []).length + '</div>' : '') + '</button>'; };
+  const titleRow = (t) => { const c = ST.champ(t.id); return '<button class="card tcard ' + (t.active ? '' : 'inactive') + '" data-tid="' + t.id + '" style="--c:' + bcolor([t.brandId]) + '" data-a="nav" data-x="' + base() + '/t/' + t.id + '">' + beltImg(t, 'tbelt') + '<div class="lbl">' + esc(t.name) + (t.type === 'tag' ? ' <span class="tag">TAG</span>' : '') + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Wakat</span>') + '</div>' + (c ? '<div class="muted small">' + c.days + ' dni (' + c.weeks + ' tyg.) · ' + c.defenses + ' obron · panowań: ' + (ST.reigns[t.id] || []).length + '</div>' : '') + '</button>'; };
   const html = '<div class="pad">' + groups.filter((g) => g.ts.length).map((g) => '<h3 class="sec" style="color:' + (g.b ? g.b.color : '#aaa') + '">' + esc(g.b ? g.b.name : 'Bez brandu') + '</h3>' + g.ts.map(titleRow).join('')).join('') +
     '<h3 class="sec mitb">Money in the Bank</h3>' + U.titles.filter((t) => t.kind === 'mitb').map((t) => { const c = ST.champ(t.id); return '<button class="card tcard mitbc" data-a="nav" data-x="' + base() + '/t/' + t.id + '"><div class="lbl">💼 ' + esc(t.name) + '</div><div class="champ">' + (c ? holdersName(c.holders) : '<span class="muted">Brak posiadacza</span>') + '</div>' + (c ? '<div class="muted small">Trzyma od ' + c.days + ' dni</div>' : '') + '</button>'; }).join('') +
-    '<button class="btn ghost" data-a="editTitle" data-x="">+ Nowy pas / walizka</button></div>';
+    '<p class="hint l">Wskazówka: przytrzymaj pas, aby zmienić jego grafikę.</p><button class="btn" data-a="nav" data-x="' + base() + '/belts">🖼 Grafiki pasów (własne zdjęcia)</button><button class="btn ghost" data-a="editTitle" data-x="">+ Nowy pas / walizka</button></div>';
   return shell('Pasy mistrzowskie', html, { tab: 'titles' });
 };
 SCR.title = (p) => {
   const t = title(p[0]); if (!t) return SCR.titles(); const rs = (ST.reigns[t.id] || []).slice().reverse(); const c = ST.champ(t.id);
   const lost = (r) => !r.lostAt ? '' : r.lostAt.vacated ? 'zwakowany' : r.lostAt.cashIn ? 'cash-in' : 'stracony w walce';
-  const html = '<div class="showhead thead" style="--c:' + bcolor([t.brandId]) + '">' + (t.kind === 'mitb' ? '' : '<img class="theadbelt" src="' + BELT + '" alt="">') + '<div class="lbl">' + (t.kind === 'mitb' ? '💼 Walizka' : '🏆 ' + (t.type === 'tag' ? 'Pas tag team' : 'Pas singlowy')) + '</div><div class="h1">' + esc(t.name) + '</div><div class="big">' + (c ? holdersName(c.holders) : 'WAKAT') + '</div>' + (c ? '<div>' + c.days + ' dni · ' + c.weeks + ' tyg. · ' + c.defenses + ' obron</div>' : '') + '</div><div class="pad">' +
+  const html = '<div class="showhead thead" style="--c:' + bcolor([t.brandId]) + '">' + (t.kind === 'mitb' ? '' : beltImg(t, 'theadbelt')) + '<div class="lbl">' + (t.kind === 'mitb' ? '💼 Walizka' : '🏆 ' + (t.type === 'tag' ? 'Pas tag team' : 'Pas singlowy')) + '</div><div class="h1">' + esc(t.name) + '</div><div class="big">' + (c ? holdersName(c.holders) : 'WAKAT') + '</div>' + (c ? '<div>' + c.days + ' dni · ' + c.weeks + ' tyg. · ' + c.defenses + ' obron</div>' : '') + '</div><div class="pad">' +
     '<div class="btnrow"><button class="btn primary" data-a="setChamp" data-x="' + t.id + '">' + (t.kind === 'mitb' ? 'Ustaw posiadacza' : 'Ustaw mistrza (też z przeszłości)') + '</button>' + (c ? '<button class="btn ghost" data-a="vacate" data-x="' + t.id + '">Zwakuj</button>' : '') + '</div>' +
-    '<h3 class="sec">Historia panowań (' + rs.length + ')</h3>' + (rs.length ? rs.map((r, i) => '<div class="card reign"><div class="rn">#' + (rs.length - i) + '</div><div class="rb"><div class="h3">' + holdersName(r.holders) + '</div><div class="small">' + dayLabel(r.start) + ' → ' + (r.end == null ? '<b class="hot">obecnie</b>' : dayLabel(r.end)) + '</div><div class="small muted">' + r.days + ' dni (' + r.weeks + ' tyg.) · ' + r.defenses + ' obron' + (r.manual ? ' · wpis ręczny' : '') + (r.end != null ? ' · ' + lost(r) : '') + '</div></div><button class="ib sm" data-a="adjDef" data-x="' + t.id + '|' + r.start + '" aria-label="Dodaj obrony">±</button></div>').join('') : '<div class="empty">Brak panowań. Ustaw mistrza albo rozegraj walkę o pas.</div>') +
+    beltBtns(t) + '<h3 class="sec">Historia panowań (' + rs.length + ')</h3>' + (rs.length ? rs.map((r, i) => '<div class="card reign"><div class="rn">#' + (rs.length - i) + '</div><div class="rb"><div class="h3">' + holdersName(r.holders) + '</div><div class="small">' + dayLabel(r.start) + ' → ' + (r.end == null ? '<b class="hot">obecnie</b>' : dayLabel(r.end)) + '</div><div class="small muted">' + r.days + ' dni (' + r.weeks + ' tyg.) · ' + r.defenses + ' obron' + (r.manual ? ' · wpis ręczny' : '') + (r.end != null ? ' · ' + lost(r) : '') + '</div></div><button class="ib sm" data-a="adjDef" data-x="' + t.id + '|' + r.start + '" aria-label="Dodaj obrony">±</button></div>').join('') : '<div class="empty">Brak panowań. Ustaw mistrza albo rozegraj walkę o pas.</div>') +
     (U.titleEvents.filter((e) => e.titleId === t.id).length ? '<h3 class="sec">Wpisy ręczne</h3><div class="card list">' + U.titleEvents.filter((e) => e.titleId === t.id).map((e) => '<div class="row"><span class="small">' + (e.kind === 'set' ? 'Mistrz: ' + holdersName(e.holders) : e.kind === 'vacate' ? 'Zwakowanie' : 'Obrony ' + (e.count > 0 ? '+' : '') + e.count) + ' · ' + dayLabel(C.dayNum(e.week, e.dow)) + '</span><button class="ib sm" data-a="delTE" data-x="' + e.id + '">🗑</button></div>').join('') + '</div>' : '') +
     '<button class="btn ghost" data-a="editTitle" data-x="' + t.id + '">Edytuj pas</button></div>';
   return shell(t.kind === 'mitb' ? 'Money in the Bank' : 'Pas', html, { back: true, tab: 'titles', color: bcolor([t.brandId]) });
@@ -265,6 +265,7 @@ SCR.settings = () => {
     '<button class="btn big primary" data-a="exportU">Eksportuj to uniwersum (JSON)</button>' + (isNative() ? '<button class="btn big" data-a="shareU">Wyślij kopię (Udostępnij)</button>' : '') + '<button class="btn big" data-a="exportAll">Eksportuj wszystkie uniwersa</button><button class="btn big ghost" data-a="importFile">Importuj kopię (JSON)</button></div>' +
     '<h3 class="sec">Kopie automatyczne</h3><div class="card" id="bkbox"><p class="small muted">Wczytywanie…</p></div>' +
     '<h3 class="sec">Pomoc</h3><button class="btn" data-a="tour">🧭 Przewodnik po aplikacji</button><button class="btn" data-a="help">❔ Pomoc i najczęstsze pytania</button><button class="btn ghost" data-a="search">⌕ Szukaj w uniwersum</button>' +
+    '<h3 class="sec">Grafiki pasów</h3><div class="card" id="beltbox"><p class="small muted">Wczytywanie…</p></div>' +
     '<h3 class="sec">Brandy / gale tygodniowe</h3><div class="card list">' + U.brands.map((b) => '<button class="row" data-a="editBrand" data-x="' + b.id + '"><span><span class="dot" style="--c:' + b.color + '"></span>' + esc(b.name) + '</span><span class="muted small">' + (b.weekly ? C.DAYS[b.dow] : 'bez gali') + '</span></button>').join('') + '</div><p class="small muted">Dotknij brandu, aby zmienić nazwę, dzień i kolor, wyłączyć gale tygodniowe albo go usunąć.</p><button class="btn ghost" data-a="editBrand" data-x="">+ Nowy brand / gala</button>' +
     '<h3 class="sec">Premium Live Events</h3><div class="card list">' + U.ples.slice().sort((a, b) => a.month * 10 + a.week - (b.month * 10 + b.week)).map((p) => '<button class="row" data-a="editPle" data-x="' + p.id + '"><span>' + esc(p.name) + '</span><span class="muted small">' + C.MONTHS[p.month] + ', tydz. ' + p.week + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editPle" data-x="">+ Nowa PLE</button>' +
     '<h3 class="sec">Tag teamy i stajnie</h3><div class="card list">' + U.teams.map((g) => '<button class="row" data-a="editTeam" data-x="' + g.id + '"><span>' + esc(g.name) + '</span><span class="muted small">' + g.memberIds.map(nm).map(esc).join(', ') + '</span></button>').join('') + '</div><button class="btn ghost" data-a="editTeam" data-x="">+ Nowy team</button>' +
@@ -275,18 +276,21 @@ SCR.settings = () => {
 
 // ---------- router ----------
 const view = {};
+let renderSeq = 0;
 async function render() {
+  const my = ++renderSeq;
   const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   let html;
   if (h[0] === 'u' && h[1]) {
-    await openUniverse(h[1]); if (!U) { go('#/'); return; }
+    await openUniverse(h[1]); if (!U) { go('#/'); return; } if (beltsFor !== U.id) await loadBelts(); if (my !== renderSeq) return;
     const scr = h[2] || 'home'; const p = h.slice(3);
     if (view.scr !== scr + p.join()) { view.scr = scr + p.join(); if (scr !== 'roster') view.sel = null; if (scr === 'sup') {} }
-    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, rank: SCR.rank, draft: SCR.draft, settings: SCR.settings }[scr] || SCR.home)(p);
+    html = ({ home: SCR.home, cal: SCR.cal, show: SCR.show, roster: SCR.roster, s: SCR.sup, titles: SCR.titles, t: SCR.title, riv: SCR.riv, r: SCR.rivd, rank: SCR.rank, draft: SCR.draft, settings: SCR.settings, belts: SCR.belts }[scr] || SCR.home)(p);
   } else { await flush(); if (!pendingGo) U = null; html = SCR.universes(); }
   const app = $('#app'); const sc = $('.scr', app); const y = sc && app.dataset.k === location.hash ? sc.scrollTop : 0;
   app.innerHTML = html; app.dataset.k = location.hash; const nsc = $('.scr', app); if (nsc) nsc.scrollTop = y;
   if ($('#bkbox') && U) fillBackups();
+  if ($('#beltbox') && U) fillBeltBox();
   if (view.autoAdd && U && location.hash.includes('/show/' + view.autoAdd)) { const id = view.autoAdd; view.autoAdd = null; A.addMatch(id); }
 }
 window.addEventListener('hashchange', () => { view.ptab = null; render(); });
@@ -526,33 +530,33 @@ Object.assign(A, {
     }, id && (() => { U.teams = U.teams.filter((q) => q.id !== id); }));
     A.tPick = () => { document.querySelectorAll('#sheet [data-f]').forEach((el) => { d[el.dataset.f] = el.value; }); picker({ title: 'Członkowie', multi: true, selected: d.memberIds, onPick: (ids) => { d.memberIds = ids; } }); };
   },
-  exportU: async () => { await flush(); const r = await saveJson(fname(U.name), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: [U] }, null, 1)); toast('Zapisano: ' + r.where); },
-  shareU: async () => { await flush(); await shareJson(fname(U.name), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: [U] })); },
-  exportAll: async () => { await flush(); const all = []; for (const x of index) all.push(await DBS.get('u:' + x.id)); const r = await saveJson(fname('wszystkie'), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: all.filter(Boolean) }, null, 1)); toast('Zapisano: ' + r.where); },
+  exportU: async () => { await flush(); const bl = await beltsPayload([U]); if (!(await bigWarn(bl))) return; const r = await saveJson(fname(U.name), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: [U], belts: bl }, null, 1)); toast('Zapisano: ' + r.where); },
+  shareU: async () => { await flush(); const bl = await beltsPayload([U]); if (!(await bigWarn(bl))) return; await shareJson(fname(U.name), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: [U], belts: bl })); },
+  exportAll: async () => { await flush(); const all = []; for (const x of index) all.push(await DBS.get('u:' + x.id)); const us = all.filter(Boolean); const bl = await beltsPayload(us); if (!(await bigWarn(bl))) return; const r = await saveJson(fname('wszystkie'), JSON.stringify({ app: 'wwe2k26-universe-tracker', version: 1, exportedAt: new Date().toISOString(), universes: us, belts: bl }, null, 1)); toast('Zapisano: ' + r.where); },
   importFile: async () => { const f = await pickFile(); if (!f) return; await importText(f.text); },
-  delU: async () => { if (!confirm('Usunąć uniwersum „' + U.name + '” na zawsze? Zrób najpierw kopię JSON!')) return; const id = U.id; await DBS.del('u:' + id); index = index.filter((x) => x.id !== id); await saveIndex(); U = null; dirty = false; go('#/'); }
+  delU: async () => { if (!confirm('Usunąć uniwersum „' + U.name + '” na zawsze? Zrób najpierw kopię JSON!')) return; const id = U.id; for (const t of U.titles) { try { await DBS.del('belt:' + id + ':' + t.id); } catch (e) {} } await DBS.del('u:' + id); index = index.filter((x) => x.id !== id); await saveIndex(); U = null; dirty = false; go('#/'); }
 });
 const fname = (n) => '2k26-' + n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + new Date().toISOString().slice(0, 10) + '.json';
 async function importText(text) {
-  let arr; try { arr = C.validateImport(JSON.parse(text)); } catch (e) { alert('Nie udało się wczytać pliku: ' + e.message); return; }
-  let n = 0;
+  let arr, raw; try { raw = JSON.parse(text); arr = C.validateImport(raw); } catch (e) { alert('Nie udało się wczytać pliku: ' + e.message); return; }
+  let n = 0; const oid = new Map(arr.map((u) => [u, u.id]));
   for (const u of arr) {
     const ex = index.find((x) => x.id === u.id);
     if (ex && !confirm('Uniwersum „' + u.name + '” już istnieje. OK = zastąp je danymi z pliku, Anuluj = zaimportuj jako kopię.')) { u.id = C.uid('u'); u.name += ' (import)'; }
-    await DBS.set('u:' + u.id, u); const m = index.find((x) => x.id === u.id); if (m) { m.name = u.name; m.updated = new Date().toISOString(); } else index.push({ id: u.id, name: u.name, updated: new Date().toISOString() }); n++;
+    await DBS.set('u:' + u.id, u); if (raw.belts && raw.belts[oid.get(u)]) await restoreBelts(u.id, raw.belts[oid.get(u)]); const m = index.find((x) => x.id === u.id); if (m) { m.name = u.name; m.updated = new Date().toISOString(); } else index.push({ id: u.id, name: u.name, updated: new Date().toISOString() }); n++;
     if (U && U.id === u.id) { U = u; recalc(); }
   }
-  await saveIndex(); toast('Zaimportowano: ' + n); if (arr.length === 1) go('#/u/' + arr[0].id + '/home'); else render();
+  beltsFor = null; await saveIndex(); toast('Zaimportowano: ' + n); if (arr.length === 1) go('#/u/' + arr[0].id + '/home'); else render();
 }
 async function fillBackups() { const el = $('#bkbox'); const list = (await backups(U.id)).slice().reverse(); if (!el) return;
   const when = (t) => new Date(t).toLocaleString('pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   el.innerHTML = '<div class="h3">Ostatnia kopia: ' + (list.length ? when(list[0].at) : 'jeszcze brak') + '</div><p class="small muted">Aplikacja zapisuje kopię co ok. 20 minut pracy i trzyma ' + BK_N + ' ostatnich. Przywrócenie można cofnąć.</p>' +
-    (list.length ? '<div class="list">' + list.map((b) => '<div class="row"><span>' + when(b.at) + ' <span class="muted small">· ' + (b.n || 0) + ' walk</span></span><button class="btn sm" data-a="bkRestore" data-x="' + b.at + '">Przywróć</button></div>').join('') + '</div>' : '') +
+    (list.length ? '<div class="list">' + list.map((b) => '<div class="row"><span>' + when(b.at) + ' <span class="muted small">· ' + (b.n || 0) + ' walk</span>' + (b.belts ? ' <span class="muted small">· 🖼 z grafikami pasów</span>' : b.bs ? ' <span class="muted small">· bez grafik pasów (za duże: ' + mb(b.bs) + ')</span>' : '') + '</span><button class="btn sm" data-a="bkRestore" data-x="' + b.at + '">Przywróć</button></div>').join('') + '</div>' : '') +
     '<button class="btn ghost" data-a="bkNow">Zrób kopię teraz</button>'; }
 Object.assign(A, {
   pMore: () => { view.pmore = (view.pmore || 40) + 60; render(); },
   bkNow: async () => { await flush(); await autoBackup(U, true); toast('Kopia zapisana'); fillBackups(); },
-  bkRestore: async (at) => { const b = (await backups(U.id)).find((x) => String(x.at) === String(at)); if (!b) return; const snap = JSON.stringify(U); U = C.migrate(JSON.parse(b.data)); changed(); render(); snack('Przywrócono kopię', snap); },
+  bkRestore: async (at) => { const b = (await backups(U.id)).find((x) => String(x.at) === String(at)); if (!b) return; const snap = JSON.stringify(U); U = C.migrate(JSON.parse(b.data)); if (b.belts) { await restoreBelts(U.id, b.belts); beltsFor = null; } changed(); render(); snack('Przywrócono kopię', snap); },
   quickU: () => { const u = C.newUniverse({ name: 'Moje Universe', seed: true, startMonth: 4 }); const nxt = u.brands.find((b) => /nxt/i.test(b.name)); if (nxt) C.deleteBrand(u, nxt.id, { moveTo: null, titlesTo: null }); U = u; recalc(); dirty = true; flush(); haptic(); go('#/u/' + u.id + '/home'); setTimeout(() => startTour(), 500); },
   tour: () => { goAfter(base() + '/home'); closeSheet(); go(base() + '/home'); setTimeout(startTour, 400); },
   tourNext: () => { tourStep++; drawTour(); },
@@ -592,11 +596,84 @@ function searchHtml(q) { q = (q || '').trim().toLowerCase(); if (q.length < 2) r
   const add = (grp, items) => { if (items.length) out.push('<div class="lbl">' + grp + '</div><div class="card list">' + items.slice(0, 8).join('') + '</div>'); };
   const row = (h, t, sub) => '<button class="row" data-a="gsGo" data-x="' + h + '"><span>' + t + '</span><span class="muted small">' + sub + '</span></button>';
   add('Zawodnicy', U.superstars.filter((x) => x.name.toLowerCase().includes(q)).map((x) => row(B + '/s/' + x.id, esc(x.name), esc((brand(x.brandId) || { name: 'wolny agent' }).name))));
-  add('Pasy', U.titles.filter((x) => x.name.toLowerCase().includes(q)).map((x) => { const c = ST.champ(x.id); return row(B + '/t/' + x.id, esc(x.name), c ? c.holders.map(nm).map(esc).join(' & ') : 'wakat'); }));
+  add('Pasy', U.titles.filter((x) => x.name.toLowerCase().includes(q)).map((x) => { const c = ST.champ(x.id); return row(B + '/t/' + x.id, '<img class="sthumb" src="' + beltSrc(x.id) + '" alt="">' + esc(x.name), c ? c.holders.map(nm).map(esc).join(' & ') : 'wakat'); }));
   add('Rywalizacje', U.rivalries.filter((x) => x.name.toLowerCase().includes(q) || x.sides.flat().some((id) => nm(id).toLowerCase().includes(q))).map((x) => row(B + '/r/' + x.id, esc(x.name), esc(x.stage))));
   add('Gale', U.shows.filter((x) => x.matches.length && x.name.toLowerCase().includes(q)).sort((a, b) => b.week - a.week).map((x) => row(B + '/show/' + x.id, esc(x.name), C.weekLabel(x.week))));
   return out.join('') || '<div class="empty">Nic nie znaleziono.</div>'; }
-window.__test = { back: () => handleBack(), C, perf: async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 30)); const t = performance.now(); await render(); return performance.now() - t; }, autoBackup: (f) => autoBackup(U, f), backups: () => backups(U.id), searchHtml, D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
+
+// ---------- custom belt art (stored only on the device, in IndexedDB) ----------
+let beltUrls = {}; let beltsFor = null; let crop = null;
+const mb = (b) => (b / 1048576).toFixed(1).replace('.', ',') + ' MB';
+const nameKey = (t) => 'beltn:' + t.name.toLowerCase().replace(/\s+/g, ' ').trim();
+const ownKey = (t) => 'belt:' + U.id + ':' + t.id;
+const beltSrc = (tid) => beltUrls[tid] || BELT;
+const beltImg = (t, cls) => '<img class="' + cls + (beltUrls[t.id] ? ' custom' : '') + '" src="' + beltSrc(t.id) + '" alt="" loading="lazy">';
+const beltBtns = (t) => t.kind === 'mitb' ? '' : '<div class="btnrow"><button class="btn" data-a="beltPick" data-x="' + t.id + '">🖼 Zmień grafikę pasa</button>' + (beltUrls[t.id] ? '<button class="btn ghost" data-a="beltReset" data-x="' + t.id + '">Przywróć domyślną</button>' : '') + '</div>';
+function dataToUrl(d) { try { const m = /^data:([^;,]+)[^,]*,(.*)$/.exec(d); const bin = atob(m[2]); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return URL.createObjectURL(new Blob([u8], { type: m[1] })); } catch (e) { return null; } }
+async function effectiveBelt(uid, t) { let d = await safeGet('belt:' + uid + ':' + t.id); if (d === '') return null; if (!d) d = await safeGet(nameKey(t)); return typeof d === 'string' && d.startsWith('data:image/') ? d : null; }
+async function loadBelts() { Object.values(beltUrls).forEach((u) => URL.revokeObjectURL(u)); beltUrls = {}; beltsFor = U ? U.id : null; if (!U) return; for (const t of U.titles) { const d = await effectiveBelt(U.id, t); const u = d && dataToUrl(d); if (u) beltUrls[t.id] = u; } }
+async function collectBelts(uid, titles) { const o = {}; for (const t of titles) { const d = await effectiveBelt(uid, t); if (d) o[t.id] = d; } return o; }
+const beltsSize = (o) => Object.values(o).reduce((a, d) => a + d.length * 0.75, 0);
+async function restoreBelts(uid, o) { for (const [tid, d] of Object.entries(o || {})) if (typeof d === 'string' && d.startsWith('data:image/')) { try { await DBS.set('belt:' + uid + ':' + tid, d); } catch (e) {} } }
+async function beltsPayload(us) { const out = {}; for (const u of us) { const b = await collectBelts(u.id, u.titles); if (Object.keys(b).length) out[u.id] = b; } return out; }
+async function bigWarn(bl) { const sz = Object.values(bl).reduce((a, o) => a + beltsSize(o), 0); if (sz > 8e6) return confirm('Plik kopii będzie duży (' + mb(sz) + ') przez grafiki pasów. Zapisać mimo to?'); return true; }
+const loadImage = (f) => new Promise((res, rej) => { const u = URL.createObjectURL(f); const im = new Image(); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => rej(new Error('img')); im.src = u; });
+function showInSheet(fn) { if (sheet) { sheet.fn = fn; drawSheet(); } else openSheet(fn); }
+async function fillBeltBox() { const el = $('#beltbox'); if (!el) return; const b = await collectBelts(U.id, U.titles); const n = Object.keys(b).length; const sz = beltsSize(b); let est = ''; try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); est = '<div class="small muted">Cała aplikacja zajmuje ok. ' + mb(e.usage || 0) + '.</div>'; } } catch (e) {}
+  if (!$('#beltbox')) return; el.innerHTML = '<div class="h3">Własne grafiki: ' + n + ' · ' + mb(sz) + '</div><p class="small muted">Zdjęcia pasów zostają tylko na tym urządzeniu (nie trafiają do internetu). Dołączają do pliku kopii JSON i do kopii automatycznych.</p>' + (sz > 20e6 ? '<div class="warnbox">Grafik jest sporo (' + mb(sz) + '). Plik kopii będzie duży – rozważ zmniejszenie liczby grafik.</div>' : '') + est + '<button class="btn" data-a="nav" data-x="' + base() + '/belts">🖼 Grafiki pasów – zmień zdjęcia</button>'; }
+SCR.belts = () => {
+  const ts = U.titles.filter((t) => t.kind === 'title');
+  const html = '<div class="pad"><div class="card"><div class="h3">Własne zdjęcia pasów</div><p class="small muted">Wybierz zdjęcie z galerii, dopasuj je do ramki i gotowe. Grafika zastąpi domyślny pas na Pulpicie, w Pasach, profilach i galach. Nic nie opuszcza telefonu.</p></div>' +
+    ts.map((t) => { const own = !!beltUrls[t.id]; return '<div class="card brow" data-tid="' + t.id + '" style="--c:' + bcolor([t.brandId]) + '">' + beltImg(t, 'bthumb') + '<div class="nmw"><b>' + esc(t.name) + '</b><small class="muted">' + (own ? 'własna grafika' : 'domyślna') + '</small></div><div class="bbtns"><button class="btn sm primary" data-a="beltPick" data-x="' + t.id + '">Zmień</button>' + (own ? '<button class="btn sm ghost" data-a="beltReset" data-x="' + t.id + '">Domyślna</button>' : '') + '</div></div>'; }).join('') + '</div>';
+  return shell('Grafiki pasów', html, { back: true, tab: 'titles', sub: 'Własne zdjęcia' });
+};
+Object.assign(A, {
+  beltMenu: (tid) => { const t = title(tid); if (!t || t.kind === 'mitb') return; openSheet(() => sh('Grafika pasa', '<div class="beltprev" style="--c:' + bcolor([t.brandId]) + '">' + beltImg(t, 'bprevimg') + '</div><div class="h2" style="margin:10px 0">' + esc(t.name) + '</div><button class="btn big primary" data-a="beltPick" data-x="' + t.id + '">🖼 Zmień grafikę pasa</button>' + (beltUrls[t.id] ? '<button class="btn" data-a="beltReset" data-x="' + t.id + '">Przywróć domyślną</button>' : '') + '<p class="hint l">Zdjęcie zostaje tylko na tym urządzeniu.</p>')); },
+  beltPick: async (tid) => { const t = title(tid); if (!t) return; const f = await pickImage(); if (!f) return; let img; try { img = await loadImage(f); } catch (e) { toast('Nie udało się wczytać tego zdjęcia'); return; } showInSheet(() => cropHtml()); setTimeout(() => initCrop(t, img), 30); },
+  beltReset: async (tid) => { const t = title(tid); if (!t) return; const g = await safeGet(nameKey(t)); try { if (g) await DBS.set(ownKey(t), ''); else await DBS.del(ownKey(t)); } catch (e) {} await loadBelts(); if (sheet) closeSheet(); render(); toast('Przywrócono domyślną grafikę'); },
+  bcSave: async () => { const cs = crop; if (!cs) return; const out = composeCrop(cs, true); let q = 0.86, blob; for (;;) { blob = await new Promise((r) => out.toBlob(r, 'image/webp', q)); if (!blob || blob.size <= 150000 || q <= 0.4) break; q -= 0.1; }
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => { const f = document.createElement('canvas'); f.width = 800; f.height = 400; const x = f.getContext('2d'); x.fillStyle = '#0b0e15'; x.fillRect(0, 0, 800, 400); x.drawImage(out, 0, 0); f.toBlob(r, 'image/jpeg', 0.82); });
+    const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }); const t = cs.t; const all = $('#cropall') && $('#cropall').checked;
+    try { await DBS.set(ownKey(t), data); if (all) await DBS.set(nameKey(t), data); } catch (e) { toast('Brak miejsca w pamięci – nie zapisano grafiki'); return; }
+    crop = null; await loadBelts(); closeSheet(); render(); haptic(true); celebrate('Grafika pasa zapisana', t.name); }
+});
+const cropHtml = () => sh('Dopasuj grafikę', '<div class="cropwrap"><canvas id="cropc" width="800" height="400" aria-label="Podgląd grafiki pasa – przeciągnij, aby ustawić"></canvas><div class="cropgrid"></div></div><p class="hint">Przeciągnij zdjęcie, aby ustawić. Dwa palce lub suwak – powiększenie.</p>' +
+  '<label class="fl">Powiększenie<input id="cropz" type="range" min="30" max="500" value="100" aria-label="Powiększenie"></label>' +
+  '<label class="chk"><input id="cropbg" type="checkbox"> Usuń tło (działa, gdy tło zdjęcia jest jednolite)</label><label class="fl" id="croptolw" style="display:none">Czułość usuwania tła<input id="croptol" type="range" min="15" max="140" value="60"></label>' +
+  '<label class="chk"><input id="cropall" type="checkbox"> Użyj dla tego pasa we wszystkich uniwersach</label>', '<button class="btn big primary" data-a="bcSave">Zapisz grafikę</button>');
+function renderRaw(cs) { const c = document.createElement('canvas'); c.width = 800; c.height = 400; const x = c.getContext('2d'); const im = cs.img; const sc = Math.min(800 / im.naturalWidth, 400 / im.naturalHeight) * cs.z; const w = im.naturalWidth * sc, h = im.naturalHeight * sc; x.imageSmoothingQuality = 'high'; x.drawImage(im, 400 + cs.ox - w / 2, 200 + cs.oy - h / 2, w, h); return c; }
+function removeBg(src, tol) { const W = 800, H = 400; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(src, 0, 0); const id = x.getImageData(0, 0, W, H); const d = id.data; let r = 0, g = 0, b = 0, n = 0;
+  const smp = (i) => { if (d[i + 3] > 200) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } };
+  for (let px = 0; px < W; px += 3) { smp(px * 4); smp(((H - 1) * W + px) * 4); } for (let py = 0; py < H; py += 3) { smp(py * W * 4); smp((py * W + W - 1) * 4); }
+  if (n) { r /= n; g /= n; b /= n; } const t2 = tol * tol; const seen = new Uint8Array(W * H); const st = [];
+  const near = (p) => { const i = p * 4; return d[i + 3] < 20 || ((d[i] - r) ** 2 + (d[i + 1] - g) ** 2 + (d[i + 2] - b) ** 2) < t2; };
+  const push = (p) => { if (!seen[p] && near(p)) { seen[p] = 1; st.push(p); } };
+  for (let px = 0; px < W; px++) { push(px); push((H - 1) * W + px); } for (let py = 0; py < H; py++) { push(py * W); push(py * W + W - 1); }
+  while (st.length) { const p = st.pop(); const px = p % W, py = (p / W) | 0; if (px > 0) push(p - 1); if (px < W - 1) push(p + 1); if (py > 0) push(p - W); if (py < H - 1) push(p + W); }
+  for (let p = 0; p < W * H; p++) { if (seen[p]) d[p * 4 + 3] = 0; else { const px = p % W, py = (p / W) | 0; if ((px > 0 && seen[p - 1]) || (px < W - 1 && seen[p + 1]) || (py > 0 && seen[p - W]) || (py < H - 1 && seen[p + W])) d[p * 4 + 3] = 170; } }
+  x.putImageData(id, 0, 0); return c; }
+function composeCrop(cs, final) { const raw = renderRaw(cs); if (cs.bg) { if (final || !cs.fast) return removeBg(raw, cs.tol); return raw; } const c = document.createElement('canvas'); c.width = 800; c.height = 400; const x = c.getContext('2d'); x.fillStyle = '#0b0e15'; x.fillRect(0, 0, 800, 400); x.drawImage(raw, 0, 0); return c; }
+function drawCrop() { const cs = crop; const cv = $('#cropc'); if (!cs || !cv) return; const x = cv.getContext('2d'); x.clearRect(0, 0, 800, 400); x.drawImage(composeCrop(cs, false), 0, 0); }
+function initCrop(t, img) { crop = { t, img, z: 1, ox: 0, oy: 0, bg: false, tol: 60, fast: false }; const cv = $('#cropc'); if (!cv) return; const ptrs = new Map(); let d0 = 0, z0 = 1; let tm = null;
+  const k = () => 800 / cv.getBoundingClientRect().width; const slider = $('#cropz');
+  const settle = () => { crop.fast = false; drawCrop(); }; const later = () => { clearTimeout(tm); tm = setTimeout(settle, 120); };
+  const upd = () => { crop.fast = crop.bg; drawCrop(); if (crop.bg) later(); };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; z0 = crop.z; } });
+  cv.addEventListener('pointermove', (e) => { const p = ptrs.get(e.pointerId); if (!p) return; if (ptrs.size === 1) { crop.ox += (e.clientX - p.x) * k(); crop.oy += (e.clientY - p.y) * k(); p.x = e.clientX; p.y = e.clientY; } else if (ptrs.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...ptrs.values()]; crop.z = Math.min(5, Math.max(0.3, z0 * Math.hypot(a.x - b.x, a.y - b.y) / d0)); slider.value = Math.round(crop.z * 100); } upd(); });
+  const up = (e) => { ptrs.delete(e.pointerId); z0 = crop.z; settle(); }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); crop.z = Math.min(5, Math.max(0.3, crop.z * (e.deltaY < 0 ? 1.08 : 0.92))); slider.value = Math.round(crop.z * 100); upd(); }, { passive: false });
+  slider.addEventListener('input', () => { crop.z = slider.value / 100; upd(); });
+  $('#cropbg').addEventListener('change', (e) => { crop.bg = e.target.checked; $('#croptolw').style.display = crop.bg ? 'block' : 'none'; drawCrop(); });
+  $('#croptol').addEventListener('input', (e) => { crop.tol = +e.target.value; crop.fast = true; drawCrop(); later(); });
+  drawCrop(); }
+(function () { let lp = null, fired = false;
+  document.addEventListener('pointerdown', (e) => { const el = e.target.closest && e.target.closest('[data-tid]'); if (!el || !U || sheet) return; lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { fired = true; lp = null; setTimeout(() => { fired = false; }, 900); haptic(); A.beltMenu(el.dataset.tid); }, 550) }; });
+  document.addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; } });
+  ['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } }));
+  document.addEventListener('click', (e) => { if (fired) { fired = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('[data-tid]')) e.preventDefault(); }); })();
+
+window.__test = { changed: () => changed(), belts: () => ({ ...beltUrls }), loadBelts: () => loadBelts(), back: () => handleBack(), C, perf: async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 30)); const t = performance.now(); await render(); return performance.now() - t; }, autoBackup: (f) => autoBackup(U, f), backups: () => backups(U.id), searchHtml, D, render: () => render(), saveDraft: () => saveDraft(), checkUpdate, importText, get U() { return U; }, get ST() { return ST; }, flush };
 
 
 // ---------- brand deletion ----------

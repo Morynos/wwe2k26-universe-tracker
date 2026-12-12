@@ -12,13 +12,13 @@ const rel = (tag, body) => ({ tag_name: tag, name: tag + ' – test', body, draf
   let page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark');
   await page.evaluate(() => window.__test.checkUpdate(true)); await page.waitForSelector('#sheet.on');
   let txt = await page.innerText('#sheet');
-  ok(txt.includes('Nowa wersja 9.9') && txt.includes('aktualizacje z poziomu aplikacji') && txt.includes('Masz teraz 1.1.0'), 'web: dialog shows new version and Polish release notes');
+  ok(txt.includes('Nowa wersja 9.9') && txt.includes('aktualizacje z poziomu aplikacji') && txt.includes('Masz teraz 1.2.0'), 'web: dialog shows new version and Polish release notes');
   const href = await page.getAttribute('#sheet a.primary', 'href'); ok(href === 'https://github.com/x/w.zip' && !(await page.$('[data-a=updGo]')), 'web: offers the Windows zip link instead of APK install');
   await page.waitForTimeout(500); await page.screenshot({ path: shots + '/13_aktualizacja_windows.png' });
   // 2. newer check respects equal / older versions
-  for (const [tag, expect] of [['v1.1', false], ['v1.0', false], ['v1.1.1', true], ['v1.10', true]]) {
+  for (const [tag, expect] of [['v1.2', false], ['v1.1', false], ['v1.2.1', true], ['v1.10', true]]) {
     payload = rel(tag, 'x'); page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark');
-    const shown = await page.evaluate(async () => { const r = await window.__test.checkUpdate(true); return !!r; }); ok(shown === expect, 'compare: remote ' + tag + ' vs 1.1.0 -> ' + (expect ? 'update offered' : 'no update'));
+    const shown = await page.evaluate(async () => { const r = await window.__test.checkUpdate(true); return !!r; }); ok(shown === expect, 'compare: remote ' + tag + ' vs 1.2.0 -> ' + (expect ? 'update offered' : 'no update'));
   }
   // 3. offline -> friendly toast, no crash
   fail = true; page = await mk(); await route(page); await page.goto(url); await page.waitForSelector('.brandmark'); await page.evaluate(() => window.__test.checkUpdate(true)); await page.waitForTimeout(200);

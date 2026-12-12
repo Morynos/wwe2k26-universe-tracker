@@ -38,3 +38,5 @@ export function haptic(strong) { try { if (Capacitor.isNativePlatform()) Haptics
 
 export function onBackButton(fn) { try { if (Capacitor.isNativePlatform()) App.addListener('backButton', () => fn()); } catch (e) {} }
 export function exitApp() { try { if (Capacitor.isNativePlatform()) App.exitApp(); else window.__exited = true; } catch (e) {} }
+
+export function pickImage() { return new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.style.display = 'none'; i.onchange = () => { res(i.files[0] || null); setTimeout(() => i.remove(), 2000); }; i.oncancel = () => res(null); document.body.appendChild(i); i.click(); }); }

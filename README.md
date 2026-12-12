@@ -3,8 +3,8 @@
 Aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyniki, pasy z historią panowań, rywalizacje, rankingi i draft rosterów. Działa **offline**, bez konta. Android (APK) i Windows (plik HTML). Projekt fanowski, niezwiązany z WWE ani 2K.
 
 <p>
-<img src="screenshots/v11/03_pulpit.png" width="200"> <img src="screenshots/v11/04_walka_formularz.png" width="200"> <img src="screenshots/v11/08_profil.png" width="200">
-<img src="screenshots/v11/07_gala.png" width="200"> <img src="screenshots/v11/17_draft_karta.png" width="200"> <img src="screenshots/v11/12_pasy.png" width="200">
+<img src="screenshots/v12/05_pulpit_wlasne_pasy.png" width="200"> <img src="screenshots/v12/02_kadrowanie.png" width="200"> <img src="screenshots/v12/01_grafiki_pasow.png" width="200">
+<img src="screenshots/v11/04_walka_formularz.png" width="200"> <img src="screenshots/v11/08_profil.png" width="200"> <img src="screenshots/v11/17_draft_karta.png" width="200">
 </p>
 
 ## Jak zacząć
@@ -15,6 +15,11 @@ Aplikacja do prowadzenia **WWE 2K26 Universe Mode** poza grą: roster, gale, wyn
 4. Pasy, serie (W = wygrana, P = porażka), ranking i historia liczą się same. Po tygodniu dotknij **Następny tydzień**.
 5. Pomyłka? Po usunięciu pojawia się **Cofnij**. Ustawienia → **Kopie automatyczne** przywracają starszy stan jednym dotknięciem. Przed zmianą telefonu zrób **Eksport** (plik JSON) i wczytaj go przez **Importuj kopię**.
 6. Ikona **⌕** w nagłówku szuka zawodników, pasów, rywalizacji i gal. **Pomoc** (Ustawienia) odpowiada na najczęstsze pytania.
+
+## Nowości w v1.2
+- **Własne grafiki pasów**: Pasy → szczegóły pasu → „Zmień grafikę pasa” (albo przytrzymaj kartę pasa, albo Ustawienia → Grafiki pasów). Wybierasz zdjęcie z galerii, ustawiasz je w ramce (przeciąganie, dwa palce/suwak, opcjonalne „Usuń tło”) i zapisujesz. Zdjęcie jest zmniejszane do ok. 800 px (kilkadziesiąt–150 KB) i trzyma się **wyłącznie na Twoim urządzeniu** (IndexedDB) – nie ma go w repozytorium ani w aplikacji.
+- „Użyj dla tego pasa we wszystkich uniwersach” – ta sama grafika dla pasa o tej samej nazwie w innych uniwersach. „Przywróć domyślną” wraca do grafiki standardowej.
+- Grafika pojawia się na Pulpicie, w Pasach, szczegółach pasa, profilach, galach (walki o pas) i w wyszukiwarce. Dołącza do pliku kopii JSON i do kopii automatycznych (do 3 MB; większe są pomijane z ostrzeżeniem). Zajęte miejsce widać w Ustawieniach.
 
 ## Nowości w v1.1
 - Formularz walki: karty stron w kolorach brandów, korona 👑 zwycięzcy, animacja zapisu z wibracją, „Zapisz i dodaj kolejną”.

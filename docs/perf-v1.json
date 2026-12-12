@@ -3,13 +3,13 @@
  "cpuThrottle": 4,
  "medianRenderMs": {
   "home": 38,
-  "cal": 74,
-  "roster": 43,
-  "titles": 27,
-  "rank": 25,
+  "cal": 79,
+  "roster": 60,
+  "titles": 28,
+  "rank": 29,
   "riv": 3,
-  "s": 24,
-  "show": 11,
-  "settings": 9
+  "s": 19,
+  "show": 10,
+  "settings": 8
  }
 }
